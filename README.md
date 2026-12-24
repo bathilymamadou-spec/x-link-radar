@@ -1,6 +1,6 @@
 # X Link Radar
 
-A Chrome extension (Brave and Edge too) that watches X search and opens fresh invite links the moment they're posted.
+A browser extension (Chrome, Brave, Edge, Firefox and Zen) that watches X search and opens fresh invite links the moment they're posted.
 
 I made it because the good ones, like Claude Pro guest passes, are gone within seconds, and refreshing X by hand gets old fast. It runs entirely in your browser with your own X session: no server, no API key, no tracking.
 
@@ -21,6 +21,15 @@ It isn't on the Chrome Web Store, so you add it by hand. It takes about two minu
 **"Manifest file is missing"?** You picked the wrong folder. Select the one named `extension`.
 
 **Browser says it may be unsafe?** Browsers say that about anything installed outside their store, because they haven't checked it. All the code is in this repo if you want to look first.
+
+
+### Firefox / Zen
+
+Firefox and Zen use `extension/manifest.firefox.json` instead of the Chrome manifest (background scripts instead of a service worker, no `offscreen` permission: the chime plays from the background page). To try it:
+
+1. Copy the `extension` folder, and inside the copy rename `manifest.firefox.json` to `manifest.json` (replacing the Chrome one).
+2. Open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on**, and pick the `manifest.json` in your copy. (Temporary add-ons are removed when the browser restarts; a permanent install needs a signed `.xpi`.)
+3. Pin **X Link Radar** and use it as below.
 
 ## Use it
 
@@ -60,4 +69,4 @@ npm test        # unit tests, with a mocked browser
 npm run icons   # rebuild the icons (needs Python 3)
 ```
 
-No dependencies and no build step. Needs Chrome 120 or newer. Licensed under [MIT](LICENSE).
+No dependencies and no build step. Needs Chrome 120 or newer, or Firefox/Zen 128 or newer with the Firefox manifest. Licensed under [MIT](LICENSE).
