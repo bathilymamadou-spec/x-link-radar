@@ -158,9 +158,7 @@ async function updateBadge(store) {
 async function syncWatchdogAlarm(enabled) {
   try {
     if (enabled) {
-      // 1 minute is the floor browsers enforce for periodic alarms;
-      // asking for 0.5 is silently clamped, so say what we get.
-      await chrome.alarms.create(WATCHDOG_ALARM, { periodInMinutes: 1 });
+      await chrome.alarms.create(WATCHDOG_ALARM, { periodInMinutes: 0.5 });
     } else {
       await chrome.alarms.clear(WATCHDOG_ALARM);
     }

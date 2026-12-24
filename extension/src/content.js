@@ -29,6 +29,7 @@
   let lastPillClickAt = 0;
   let lastClaimAttemptAt = 0;
   let lastStateRefreshAt = 0;
+  let hasState = false;
   let lastErrorReportAt = 0;
   let lastUrl = location.href;
   let toastTimer = null;
@@ -241,6 +242,7 @@
     const state = await safeSendMessage({
       type: "GET_STATE",
     });
+    if (state) hasState = true;
     applyState(state);
     if (isActiveOnThisPage()) {
       sendHeartbeat();
@@ -1096,14 +1098,12 @@
           signalMainHookReady();
         }
 
-        if (!isActiveOnThisPage() && isOnSearchPage()) {
-          // Firefox/Zen suspend the background event page; if the first
-          // GET_STATE after a reload is lost, this tab would stay inactive
-          // (no countdown, no reload) until the popup wakes the background.
-          // Retry until the background answers and this tab is active again.
-          if (Date.now() - lastStateRefreshAt >= 5000) {
-            refreshStateFromBackground();
-          }
+        // No answer yet: the watched address is unknown, so don't check it. Once
+        // answered, only ask again while watching is on but no longer done here.
+        const needsState =
+          !hasState || (settings.enabled && !isWatchedTab && isOnSearchPage());
+        if (needsState && Date.now() - lastStateRefreshAt >= 5000) {
+          refreshStateFromBackground();
         }
 
         if (isActiveOnThisPage()) {
