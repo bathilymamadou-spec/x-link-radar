@@ -608,153 +608,267 @@
     });
   }
 
+  const HUD_CSS = `
+    :host {
+      all: initial;
+      position: fixed;
+      bottom: 20px;
+      right: 88px;
+      z-index: 2147483647;
+    }
+    .bar {
+      --bg: #ffffff;
+      --hover: #eff3f4;
+      --line: #cfd9de;
+      --edge: #cfd9de;
+      --ink: #0f1419;
+      --ink-2: #536471;
+      --accent: #1f7a1c;
+      --on-accent: #ffffff;
+      --mark: #c6ecbf;
+      --mark-ink: #12400f;
+      --gecko: #2f9e2b;
+      --gecko-off: #868a8e;
+      max-width: calc(100vw - 108px);
+      box-sizing: border-box;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--ink);
+      border: 1px solid var(--edge);
+      border-radius: 8px;
+      box-shadow: 0 2px 8px rgb(15 20 25 / 0.14);
+      font: 13px/18px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      white-space: nowrap;
+    }
+    .bar.dim, .bar.black {
+      --bg: #1e2b38;
+      --hover: #2b3a48;
+      --line: #4b5c6b;
+      --edge: #738596;
+      --ink: #f7f9f9;
+      --ink-2: #a9b8c4;
+      --accent: #7ccb78;
+      --on-accent: #0a260a;
+      --mark: #275f25;
+      --mark-ink: #effaee;
+      --gecko: #4db648;
+      box-shadow: 0 2px 8px rgb(0 0 0 / 0.4);
+    }
+    .bar.black {
+      --bg: #16181c;
+      --hover: #26292d;
+      --line: #3e4347;
+      --edge: #6d7379;
+      --ink: #e7e9ea;
+      --ink-2: #9aa0a5;
+      box-shadow: none;
+    }
+    @media (max-width: 640px) {
+      :host { right: 16px; }
+      .bar { max-width: calc(100vw - 32px); }
+    }
+    .new, .main {
+      display: flex;
+      align-items: center;
+    }
+    .new {
+      min-height: 38px;
+      padding: 0 12px;
+      border-bottom: 1px solid var(--line);
+    }
+    .new a {
+      display: flex;
+      align-items: center;
+      flex: 1;
+      min-width: 0;
+      color: inherit;
+      text-decoration: none;
+    }
+    .new a:hover { text-decoration: underline; }
+    .prefix {
+      flex: 0 1 auto;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .code {
+      flex: 0 1 auto;
+      min-width: 80px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      background: var(--mark);
+      color: var(--mark-ink);
+      line-height: 22px;
+    }
+    .code.short { min-width: 0; }
+    .outcome {
+      margin-left: auto;
+      padding-left: 16px;
+      color: var(--ink-2);
+      font-size: 12px;
+    }
+    .outcome.open { color: var(--accent); font-size: 13px; font-weight: 600; }
+    .main {
+      min-height: 38px;
+      padding: 0 4px 0 10px;
+    }
+    .gecko {
+      flex: none;
+      width: 20px;
+      height: 20px;
+      margin-right: 8px;
+      fill: #ffffff;
+    }
+    .head { fill: var(--gecko-off); }
+    .on .head { fill: var(--gecko); }
+    .ink { fill: #12400f; }
+    .line { fill: none; stroke: #ffffff; stroke-width: 1.7; stroke-linecap: round; }
+    .on .asleep, .gecko:not(.on) .awake { display: none; }
+    .status { flex: none; font-weight: 600; }
+    .detail {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      margin-left: 8px;
+      color: var(--ink-2);
+      font-variant-numeric: tabular-nums;
+      white-space: pre;
+    }
+    .actions {
+      display: flex;
+      flex: none;
+      margin-left: auto;
+      padding-left: 12px;
+    }
+    button {
+      min-height: 30px;
+      padding: 0 8px;
+      border: 0;
+      border-radius: 6px;
+      background: none;
+      color: var(--ink);
+      font: inherit;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:hover { background: var(--hover); }
+    button.go { color: var(--accent); }
+    button.toggle {
+      margin-right: 4px;
+      padding: 0 10px;
+      background: var(--hover);
+    }
+    button.toggle:hover { background: color-mix(in srgb, var(--hover) 88%, var(--ink)); }
+    button.toggle.go { background: var(--accent); color: var(--on-accent); }
+    button.toggle.go:hover { background: color-mix(in srgb, var(--accent) 88%, var(--ink)); }
+    button.icon {
+      display: grid;
+      place-items: center;
+      width: 30px;
+      padding: 0;
+      color: var(--ink-2);
+    }
+    .icon svg {
+      width: 16px;
+      height: 16px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.5;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    :focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: -2px;
+    }
+    .minimized .status.hidden + .detail { margin-left: 0; }
+    .minimized .actions { padding-left: 4px; }
+    .hidden { display: none !important; }
+    @media (forced-colors: active) {
+      .gecko, .code { forced-color-adjust: none; }
+    }
+  `;
+
+  const GECKO = [
+    ["path", { class: "head", d: "M6 30C4.3 30 3.3 29 3.3 27.3C3.3 23 1.3 19.5 1.3 14C1.3 6.5 7 2 13.8 2C17.5 2 20.5 3.7 21.7 6.3C26.5 7.5 31 11.2 31 16C31 20.3 27.5 21.9 23 22.4C18 23 14.8 24.3 14.3 27.6C14 29.2 13.2 30 11.7 30z" }],
+    ["circle", { class: "ink", cx: 27.2, cy: 13, r: 1 }],
+    ["path", { class: "line", d: "M29.4 17C24 19.4 16.5 19.7 10.8 16.2" }],
+    ["path", { class: "line asleep", d: "M9.6 9.3C11.6 12.2 16.4 12.2 18.4 9.3" }],
+    ["circle", { class: "awake", cx: 14, cy: 9.3, r: 4.9 }],
+    ["ellipse", { class: "awake ink", cx: 14, cy: 9.3, rx: 1.5, ry: 3.9 }],
+  ];
+  const ICON_RELOAD = "M13 8a5 5 0 1 1-1.6-3.7M13 2.5v3h-3";
+  const ICON_MINIMIZE = "M4.5 6.5 8 10l3.5-3.5";
+  const ICON_EXPAND = "M4.5 9.5 8 6l3.5 3.5";
+
+  // Built node by node: X's page rules can block innerHTML.
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text) node.textContent = text;
+    return node;
+  }
+
+  function svg(size, className, ...shapes) {
+    const NS = "http://www.w3.org/2000/svg";
+    const root = document.createElementNS(NS, "svg");
+    root.setAttribute("viewBox", `0 0 ${size} ${size}`);
+    root.setAttribute("aria-hidden", "true");
+    if (className) root.setAttribute("class", className);
+    for (const [tag, attrs] of shapes) {
+      const shape = document.createElementNS(NS, tag);
+      for (const [name, value] of Object.entries(attrs)) shape.setAttribute(name, value);
+      root.append(shape);
+    }
+    return root;
+  }
+
+  function iconButton(label, path, onClick) {
+    const button = el("button", "icon");
+    button.type = "button";
+    button.title = label;
+    button.setAttribute("aria-label", label);
+    button.append(svg(16, "", ["path", { d: path }]));
+    button.addEventListener("click", (event) => {
+      if (event.isTrusted) onClick();
+    });
+    return button;
+  }
+
+  // X has a light, a dim and a black theme, whatever the system setting is.
+  function pageTheme() {
+    const color = getComputedStyle(document.body).backgroundColor;
+    const [r, g, b, a = 1] = (color.match(/[\d.]+/g) || []).map(Number);
+    if (r === undefined || a === 0) return "black";
+    const brightness = (r + g + b) / 3;
+    return brightness > 127 ? "light" : brightness > 12 ? "dim" : "black";
+  }
+
   function mountHud() {
-    if (hudHost || !document.body) return;
+    if (!document.body) return;
+    if (hudHost) {
+      // X can replace the page's content and take the bar with it.
+      if (!hudHost.isConnected) document.body.appendChild(hudHost);
+      return;
+    }
 
     hudHost = document.createElement("div");
     hudHost.id = "x-link-radar-hud";
     const shadow = hudHost.attachShadow({ mode: "closed" });
+    const style = el("style", "", HUD_CSS);
 
-    const style = document.createElement("style");
-    style.textContent = `
-      :host {
-        all: initial;
-        position: fixed;
-        bottom: 18px;
-        right: 18px;
-        z-index: 2147483647;
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      }
-      .wrap {
-        display: flex;
-        flex-direction: column;
-        align-items: flex-end;
-        gap: 8px;
-      }
-      .toast {
-        display: none;
-        max-width: 300px;
-        background: #132218;
-        color: #dcfce7;
-        border: 1px solid #22c55e;
-        border-radius: 10px;
-        padding: 8px 11px;
-        font-size: 12px;
-        box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
-      }
-      .toast.visible { display: block; }
-      .toast a {
-        color: #86efac;
-        font-weight: 600;
-        text-decoration: none;
-      }
-      .toast a:hover { text-decoration: underline; }
-      .pill {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        background: rgba(15, 17, 23, 0.94);
-        color: #f1f5f9;
-        border: 1px solid rgba(217, 119, 87, 0.45);
-        border-radius: 999px;
-        padding: 7px 10px 7px 12px;
-        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-        backdrop-filter: blur(8px);
-        font-size: 12px;
-        line-height: 1;
-      }
-      .dot {
-        width: 8px;
-        height: 8px;
-        border-radius: 50%;
-        background: #64748b;
-        flex-shrink: 0;
-      }
-      .dot.active {
-        background: #22c55e;
-        box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.7);
-        animation: pulse 1.8s infinite;
-      }
-      @media (prefers-reduced-motion: reduce) {
-        .dot.active { animation: none; }
-      }
-      .dot.warn { background: #f59e0b; }
-      @keyframes pulse {
-        0% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.65); }
-        70% { box-shadow: 0 0 0 7px rgba(34, 197, 94, 0); }
-        100% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0); }
-      }
-      .status { font-weight: 600; white-space: nowrap; }
-      .status.warn { color: #fcd34d; }
-      .count {
-        color: #fdba74;
-        font-variant-numeric: tabular-nums;
-        white-space: nowrap;
-      }
-      .sep {
-        width: 1px;
-        height: 14px;
-        background: rgba(148, 163, 184, 0.25);
-      }
-      button {
-        border: none;
-        cursor: pointer;
-        border-radius: 999px;
-        font-family: inherit;
-        font-size: 11px;
-        font-weight: 600;
-        padding: 5px 9px;
-        transition: opacity 0.15s;
-      }
-      button:hover { opacity: 0.92; }
-      button:focus-visible,
-      a:focus-visible {
-        outline: 2px solid #fdba74;
-        outline-offset: 2px;
-      }
-      .toggle { background: #b84b27; color: #fff; }
-      .toggle.active { background: #334155; color: #e2e8f0; }
-      .warn-btn {
-        background: rgba(245, 158, 11, 0.18);
-        color: #fcd34d;
-        border: 1px solid rgba(245, 158, 11, 0.55);
-      }
-      .icon-btn {
-        background: rgba(148, 163, 184, 0.16);
-        color: #e2e8f0;
-        padding: 5px 7px;
-      }
-      .hidden { display: none !important; }
-    `;
+    const bar = el("div", "bar");
+    bar.setAttribute("role", "region");
+    bar.setAttribute("aria-label", "X Link Radar");
 
-    const wrap = document.createElement("div");
-    wrap.className = "wrap";
-
-    const toast = document.createElement("div");
-    toast.className = "toast";
+    const toast = el("div");
     toast.setAttribute("role", "status");
 
-    const pill = document.createElement("div");
-    pill.className = "pill";
-    pill.setAttribute("role", "region");
-    pill.setAttribute("aria-label", "X Link Radar");
+    const gecko = svg(32, "gecko", ...GECKO);
+    const status = el("span", "status", "Paused");
+    const detail = el("span", "detail");
 
-    const dot = document.createElement("span");
-    dot.className = "dot";
-
-    const status = document.createElement("span");
-    status.className = "status";
-    status.textContent = "Paused";
-
-    const count = document.createElement("span");
-    count.className = "count hidden";
-
-    const sep = document.createElement("span");
-    sep.className = "sep";
-
-    const latestBtn = document.createElement("button");
-    latestBtn.className = "warn-btn hidden";
-    latestBtn.textContent = "Switch to Latest";
+    const latestBtn = el("button", "go hidden", "Switch to Latest");
+    latestBtn.type = "button";
     latestBtn.addEventListener("click", (event) => {
       if (!event.isTrusted) return;
       window.location.href = Lib.ensureLatestSearchUrl(
@@ -763,9 +877,8 @@
       );
     });
 
-    const toggleBtn = document.createElement("button");
-    toggleBtn.className = "toggle";
-    toggleBtn.textContent = "Start";
+    const toggleBtn = el("button", "toggle", "Start");
+    toggleBtn.type = "button";
     toggleBtn.addEventListener("click", async (event) => {
       if (!event.isTrusted) return;
       const next = await safeSendMessage({
@@ -775,55 +888,62 @@
       applyState(next);
     });
 
-    const reloadBtn = document.createElement("button");
-    reloadBtn.className = "icon-btn";
-    reloadBtn.title = "Reload now";
-    reloadBtn.setAttribute("aria-label", "Reload search");
-    reloadBtn.textContent = "↻";
-    reloadBtn.addEventListener("click", (event) => {
-      if (!event.isTrusted) return;
-      window.location.reload();
-    });
-
-    const minBtn = document.createElement("button");
-    minBtn.className = "icon-btn";
-    minBtn.title = "Minimize / Expand";
-    minBtn.setAttribute("aria-label", "Minimize radar");
-    minBtn.textContent = "−";
-    minBtn.addEventListener("click", (event) => {
-      if (!event.isTrusted) return;
+    const reloadBtn = iconButton("Check now", ICON_RELOAD, () => window.location.reload());
+    const minBtn = iconButton("Minimize", ICON_MINIMIZE, () => {
       hudMinimized = !hudMinimized;
       syncHud();
     });
 
-    pill.append(dot, status, count, sep, latestBtn, toggleBtn, reloadBtn, minBtn);
-    wrap.append(toast, pill);
-    shadow.append(style, wrap);
+    const actions = el("span", "actions");
+    actions.append(latestBtn, toggleBtn, reloadBtn, minBtn);
+    const main = el("div", "main");
+    main.append(gecko, status, detail, actions);
+    bar.append(toast, main);
+    shadow.append(style, bar);
     document.body.appendChild(hudHost);
 
-    hudRefs = { toast, dot, status, count, sep, latestBtn, toggleBtn, reloadBtn, minBtn };
+    hudRefs = { bar, toast, gecko, status, detail, latestBtn, toggleBtn, reloadBtn, minBtn };
   }
 
   function showToast(item) {
     if (!item || !item.url || !shouldShowHud()) return;
     if (!/^https:\/\//i.test(item.url)) return;
-    if (!hudHost) mountHud();
+    mountHud();
     if (!hudRefs) return;
 
-    hudRefs.toast.textContent = "";
-    const label = document.createElement("span");
-    label.textContent = "New link: ";
-    const link = document.createElement("a");
+    const token = item.token || "";
+    const link = el("a");
     link.href = item.url;
     link.target = "_blank";
     link.rel = "noopener noreferrer";
-    link.textContent = item.token || item.url;
-    hudRefs.toast.append(label, link);
-    hudRefs.toast.classList.add("visible");
+    const code = el("span", token.length < 10 ? "code short" : "code", token);
+    const outcome = el("span", "outcome");
+    const showOutcome = (opened) => {
+      outcome.textContent = opened ? "Opened" : "Open";
+      outcome.classList.toggle("open", !opened);
+    };
+    showOutcome(item.opened);
+    // "auxclick" is the middle button, which opens links too.
+    for (const type of ["click", "auxclick"]) {
+      link.addEventListener(type, (event) => {
+        if (!event.isTrusted || event.button === 2 || item.opened) return;
+        showOutcome(true);
+        safeSendMessage({ type: "MARK_OPENED", key: item.key });
+      });
+    }
+    link.append(
+      el("span", "prefix", token ? settings.targetPrefix : item.url),
+      code,
+      outcome
+    );
+    link.setAttribute("aria-label", `Open ${token || item.url}`);
+    const row = el("div", "new");
+    row.append(link);
+    hudRefs.toast.replaceChildren(row);
 
     if (toastTimer) clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {
-      if (hudRefs) hudRefs.toast.classList.remove("visible");
+      if (hudRefs) hudRefs.toast.replaceChildren();
     }, 8000);
   }
 
@@ -833,7 +953,7 @@
       return;
     }
 
-    if (!hudHost && document.body) mountHud();
+    mountHud();
     if (!hudHost || !hudRefs) return;
 
     hudHost.style.display = "block";
@@ -842,45 +962,56 @@
     const needsLatest =
       isOnSearchPage() && !Lib.isLatestSearchUrl(location.href, settings.targetPrefix);
 
-    hudRefs.dot.classList.toggle("active", active && !rateLimited);
-    hudRefs.dot.classList.toggle("warn", rateLimited);
-    hudRefs.status.classList.toggle("warn", rateLimited);
-
+    const found = sessionHits > 0 ? `${sessionHits} link${sessionHits === 1 ? "" : "s"}` : "";
+    let status = "Paused";
+    let details = [found];
     if (rateLimited) {
       const remainSec = Math.max(1, Math.ceil((rateLimitedUntil - Date.now()) / 1000));
-      hudRefs.status.textContent = `X limit · retry in ${Lib.formatCountdownShort(remainSec)}`;
+      status = "Waiting for X";
+      details = [Lib.formatCountdownShort(remainSec), found];
     } else if (active) {
-      const quotaSuffix =
-        Number.isFinite(rateLimitRemaining) && rateLimitRemaining <= 20
-          ? ` · ${rateLimitRemaining} checks left`
-          : "";
-      hudRefs.status.textContent = `Watching · refresh in ${secondsUntilReload()}s${quotaSuffix}`;
+      const fewLeft = Number.isFinite(rateLimitRemaining) && rateLimitRemaining <= 20;
+      status = "Watching";
+      details = [
+        `${secondsUntilReload()}s`,
+        found,
+        fewLeft ? `${rateLimitRemaining} checks left` : "",
+      ];
     } else if (settings.enabled && !isWatchedTab) {
-      hudRefs.status.textContent = "Not watching this tab";
-    } else {
-      hudRefs.status.textContent = "Paused";
+      status = "Not watching this tab";
+      details = [];
     }
+    if (hudMinimized) details = details.slice(0, 1);
+    else if (needsLatest) details = [];
 
-    const showCount = !hudMinimized && sessionHits > 0;
-    hudRefs.count.textContent = `${sessionHits} found`;
-    hudRefs.count.classList.toggle("hidden", !showCount);
+    const theme = pageTheme();
+    for (const name of ["dim", "black"]) hudRefs.bar.classList.toggle(name, theme === name);
+    hudRefs.bar.classList.toggle("minimized", hudMinimized);
+
+    hudRefs.gecko.classList.toggle("on", active);
+    hudRefs.status.textContent = status;
+    // A running clock says enough when the bar is small.
+    hudRefs.status.classList.toggle("hidden", hudMinimized && active && !rateLimited);
+    hudRefs.detail.textContent = details.filter(Boolean).join("   ");
+    hudRefs.detail.classList.toggle("hidden", !hudRefs.detail.textContent);
 
     hudRefs.toggleBtn.textContent = active
       ? "Pause"
       : settings.enabled
         ? "Watch this tab"
         : "Start";
-    hudRefs.toggleBtn.classList.toggle("active", active);
+    hudRefs.toggleBtn.classList.toggle("go", !active);
 
-    hudRefs.sep.classList.toggle("hidden", hudMinimized);
     hudRefs.latestBtn.classList.toggle("hidden", hudMinimized || !needsLatest);
     hudRefs.toggleBtn.classList.toggle("hidden", hudMinimized);
-    hudRefs.reloadBtn.classList.toggle("hidden", hudMinimized);
-    hudRefs.minBtn.textContent = hudMinimized ? "+" : "−";
-    hudRefs.minBtn.setAttribute(
-      "aria-label",
-      hudMinimized ? "Expand radar" : "Minimize radar"
-    );
+    // Reloading checks nothing while paused or while X refuses to answer.
+    hudRefs.reloadBtn.classList.toggle("hidden", hudMinimized || !active || rateLimited);
+    const label = hudMinimized ? "Expand" : "Minimize";
+    hudRefs.minBtn.title = label;
+    hudRefs.minBtn.setAttribute("aria-label", label);
+    hudRefs.minBtn
+      .querySelector("path")
+      .setAttribute("d", hudMinimized ? ICON_EXPAND : ICON_MINIMIZE);
   }
 
   function handleSearchStatus(data) {

@@ -2,34 +2,73 @@
 
 const Lib = globalThis.XLinkRadarLib;
 
-const els = {
-  statusBadge: document.getElementById("statusBadge"),
-  toggleBtn: document.getElementById("toggleBtn"),
-  openSearchBtn: document.getElementById("openSearchBtn"),
-  rateLimitBanner: document.getElementById("rateLimitBanner"),
-  rateLimitText: document.getElementById("rateLimitText"),
-  retryNowBtn: document.getElementById("retryNowBtn"),
-  targetPrefix: document.getElementById("targetPrefix"),
-  presetRow: document.getElementById("presetRow"),
-  intervalSec: document.getElementById("intervalSec"),
-  maxAgeSec: document.getElementById("maxAgeSec"),
-  autoOpen: document.getElementById("autoOpen"),
-  pauseAfterAutoOpen: document.getElementById("pauseAfterAutoOpen"),
-  soundEnabled: document.getElementById("soundEnabled"),
-  notificationsEnabled: document.getElementById("notificationsEnabled"),
-  ignoreQuoted: document.getElementById("ignoreQuoted"),
-  testAlertBtn: document.getElementById("testAlertBtn"),
-  clearSeenBtn: document.getElementById("clearSeenBtn"),
-  seenCount: document.getElementById("seenCount"),
-  hitsCount: document.getElementById("hitsCount"),
-  clearHistoryBtn: document.getElementById("clearHistoryBtn"),
-  historyList: document.getElementById("historyList"),
-  feedback: document.getElementById("feedback"),
-};
+const els = Object.fromEntries(
+  [
+    "app",
+    "openSearchBtn",
+    "openSettingsBtn",
+    "statusText",
+    "statusDetail",
+    "toggleBtn",
+    "notice",
+    "noticeText",
+    "stopBtn",
+    "retryNowBtn",
+    "picker",
+    "address",
+    "targetPrefix",
+    "gap",
+    "gapFill",
+    "presetBtn",
+    "presetMenu",
+    "prefixHint",
+    "suggestion",
+    "suggestionText",
+    "useSuggestionBtn",
+    "keepTypedBtn",
+    "prefixError",
+    "firstStart",
+    "startBtn",
+    "found",
+    "foundTitle",
+    "clearHistoryBtn",
+    "historyList",
+    "empty",
+    "autoOpen",
+    "soundEnabled",
+    "notificationsEnabled",
+    "mainView",
+    "settingsView",
+    "closeSettingsBtn",
+    "intervalSec",
+    "maxAgeSec",
+    "pauseAfterAutoOpen",
+    "ignoreQuoted",
+    "testAlertBtn",
+    "seenText",
+    "clearSeenBtn",
+    "presetTemplate",
+    "rowTemplate",
+    "feedback",
+  ].map((id) => [id, document.getElementById(id)])
+);
+
+const CHECKBOXES = [
+  "autoOpen",
+  "pauseAfterAutoOpen",
+  "soundEnabled",
+  "notificationsEnabled",
+  "ignoreQuoted",
+];
+const FOUND_SHOWN_MS = 60000;
 
 let currentState = null;
 let feedbackTimer = null;
-let lastRejectedAt = 0;
+let choosingOther = false;
+let usingKeyboard = false;
+let suggestedPrefix = "";
+let lastPollAt = 0;
+let cycle = { endsAt: 0, totalSec: 1 };
 
 function isSafeHttpsUrl(url) {
   return typeof url === "string" && /^https:\/\//i.test(url);
@@ -37,12 +76,31 @@ function isSafeHttpsUrl(url) {
 
 function showFeedback(text, isError = false) {
   els.feedback.textContent = text;
-  els.feedback.classList.toggle("error", Boolean(isError));
   if (feedbackTimer) clearTimeout(feedbackTimer);
   feedbackTimer = setTimeout(() => {
     els.feedback.textContent = "";
-    els.feedback.classList.remove("error");
-  }, 2800);
+  }, Math.max(isError ? 5000 : 2800, text.length * 80));
+}
+
+// Runs one click at a time. The button is not disabled meanwhile, since that
+// would drop the keyboard focus; if it is gone afterwards, the focus moves on.
+async function runOnce(button, task) {
+  if (button.ariaBusy === "true") return;
+  button.ariaBusy = "true";
+  try {
+    await task();
+  } finally {
+    button.ariaBusy = null;
+    const lost = [button, document.body].includes(document.activeElement);
+    if (lost && (button.disabled || !button.checkVisibility())) {
+      const next = !els.settingsView.hidden
+        ? els.closeSettingsBtn
+        : els.toggleBtn.checkVisibility()
+          ? els.toggleBtn
+          : els.startBtn;
+      next.focus();
+    }
+  }
 }
 
 function send(msg) {
@@ -57,194 +115,306 @@ function send(msg) {
   });
 }
 
-function renderPresets(activePrefix) {
-  els.presetRow.textContent = "";
-  for (const preset of Lib.PRESETS) {
-    const isActive = activePrefix === preset.prefix;
-    const chip = document.createElement("button");
-    chip.type = "button";
-    chip.className = "preset-chip";
-    chip.textContent = preset.label;
-    chip.setAttribute("aria-pressed", String(isActive));
-    chip.classList.toggle("active", isActive);
-    chip.addEventListener("click", async () => {
-      chip.disabled = true;
-      try {
-        const next = await send({
-          type: "UPDATE_SETTINGS",
-          settings: { targetPrefix: preset.prefix },
-        });
-        if (!next || next.ok === false) {
-          showFeedback("Could not switch.", true);
-          return;
-        }
-        render(next);
-        showFeedback(`Looking for ${preset.label} links.`);
-      } finally {
-        chip.disabled = false;
+// Same text again would make screen readers repeat it.
+function setText(el, text) {
+  if (el.textContent !== text) el.textContent = text;
+}
+
+function plural(count, word) {
+  return `${count} ${word}${count === 1 ? "" : "s"}`;
+}
+
+function describeDuration(seconds) {
+  if (seconds % 3600 === 0) return plural(seconds / 3600, "hour");
+  if (seconds % 60 === 0) return plural(seconds / 60, "minute");
+  return plural(seconds, "second");
+}
+
+function settingsOf(state) {
+  return { ...Lib.DEFAULT_SETTINGS, ...(state && state.settings) };
+}
+
+function viewOf(state) {
+  if (!state.started && !state.settings.enabled) return "first";
+  if (!state.settings.enabled) return "paused";
+  if (state.watchedTabId == null) return "lost";
+  if ((Number(state.rateLimitedUntil) || 0) > Date.now()) return "waiting";
+  return "watching";
+}
+
+function setPrefixValue(value) {
+  els.targetPrefix.value = value;
+  syncPrefixWidth();
+}
+
+function syncPrefixWidth() {
+  els.targetPrefix.parentElement.dataset.value =
+    els.targetPrefix.value || els.targetPrefix.placeholder;
+}
+
+function prefixProblem(raw) {
+  if (Lib.isShortLink(raw)) return "Short links hide the real site, so they can't be watched.";
+  return "That isn't the start of a link. Try something like claude.ai/referral/";
+}
+
+function suggest(prefix) {
+  suggestedPrefix = prefix;
+  els.suggestion.hidden = !prefix;
+  if (!prefix) return;
+  els.prefixHint.hidden = true;
+  setText(
+    els.suggestionText,
+    `This seems to include a code, so it would only find that one link. Look for ${prefix} instead?`
+  );
+}
+
+function setPrefixError(text) {
+  setText(els.prefixError, text);
+  els.address.classList.toggle("invalid", Boolean(text));
+  els.targetPrefix.setAttribute("aria-invalid", String(Boolean(text)));
+}
+
+async function choosePreset(preset) {
+  choosingOther = false;
+  suggest("");
+  setPrefixError("");
+  const ok = await updateSettings({ targetPrefix: preset.prefix });
+  if (ok) setPrefixValue(preset.prefix);
+  return ok;
+}
+
+function buildPicker() {
+  const options = [...Lib.PRESETS, { id: "other", label: "Another link", prefix: "" }];
+  for (const option of options) {
+    const label = document.createElement("label");
+    const radio = document.createElement("input");
+    radio.type = "radio";
+    radio.name = "preset";
+    radio.value = option.id;
+    const hint = document.createElement("span");
+    hint.textContent = option.prefix;
+    label.append(radio, option.label, hint);
+    radio.addEventListener("change", () => {
+      if (option.prefix) {
+        choosePreset(option);
+        return;
       }
+      choosingOther = true;
+      suggest("");
+      setPrefixValue("");
+      render(currentState);
+      // Arrow keys must be able to go through the choices without leaving them.
+      if (!usingKeyboard) els.targetPrefix.focus();
     });
-    els.presetRow.appendChild(chip);
+    els.picker.append(label);
   }
 }
 
-function syncStatusAndCooldown(state) {
-  const s = { ...Lib.DEFAULT_SETTINGS, ...(state && state.settings) };
-  const until = (state && Number(state.rateLimitedUntil)) || 0;
-  const remainSec = Math.ceil((until - Date.now()) / 1000);
-  const inCooldown = s.enabled && until > Date.now() && remainSec > 0;
-  const lostTab = s.enabled && state.watchedTabId == null;
-
-  els.statusBadge.classList.remove("idle", "watching", "cooldown");
-  if (lostTab) {
-    els.statusBadge.textContent = "Not watching";
-    els.statusBadge.classList.add("cooldown");
-  } else if (inCooldown) {
-    els.statusBadge.textContent = "Waiting";
-    els.statusBadge.classList.add("cooldown");
-  } else if (s.enabled) {
-    els.statusBadge.textContent = "Watching";
-    els.statusBadge.classList.add("watching");
-  } else {
-    els.statusBadge.textContent = "Paused";
-    els.statusBadge.classList.add("idle");
-  }
-
-  els.retryNowBtn.classList.toggle("hidden", lostTab);
-  if (lostTab) {
-    els.rateLimitBanner.classList.remove("hidden");
-    els.rateLimitText.textContent =
-      "The X tab left the search page. Check you're signed in to X, then click Resume.";
-  } else if (inCooldown) {
-    els.rateLimitBanner.classList.remove("hidden");
-    els.rateLimitText.textContent = `X asked us to slow down. Resuming in ${Lib.formatCountdownShort(remainSec)}.`;
-  } else {
-    els.rateLimitBanner.classList.add("hidden");
-  }
-}
-
-function emptyHistoryText() {
-  const s = { ...Lib.DEFAULT_SETTINGS, ...(currentState && currentState.settings) };
-  if (!s.enabled) return "Nothing yet. Click Start Watching.";
-  return s.maxAgeSec > 0
-    ? `Nothing yet. Only posts from the last ${Lib.formatCountdownShort(s.maxAgeSec)} count.`
-    : "Nothing yet.";
-}
-
-function renderHistory(history) {
-  const list = Array.isArray(history) ? history : [];
-  els.historyList.textContent = "";
-
-  if (list.length === 0) {
-    const empty = document.createElement("p");
-    empty.className = "empty";
-    empty.textContent = emptyHistoryText();
-    els.historyList.appendChild(empty);
-    return;
-  }
-
-  for (const item of list) {
-    if (!item || !isSafeHttpsUrl(item.url)) continue;
-
-    const card = document.createElement("div");
-    card.className = "history-item";
-
-    const top = document.createElement("div");
-    top.className = "history-top";
-
-    const label = item.token || "link";
-    const tokenLink = document.createElement("a");
-    tokenLink.className = "code-badge";
-    tokenLink.href = item.url;
-    tokenLink.target = "_blank";
-    tokenLink.rel = "noopener noreferrer";
-    tokenLink.textContent = label;
-    tokenLink.title = item.url;
-
-    const age = document.createElement("span");
-    age.className = "meta";
-    if (item.ageUnknown) {
-      age.textContent = "unknown age";
-    } else {
-      const ts = Number.isFinite(item.publishedAt) ? item.publishedAt : item.detectedAt;
-      age.dataset.ts = String(ts);
-      age.textContent = Lib.formatAge(ts);
-    }
-
-    top.append(tokenLink, age);
-
-    const metaRow = document.createElement("div");
-    metaRow.className = "meta";
-    const authorText = item.author ? `@${item.author}` : "Unknown";
-    const statusText = item.opened
-      ? "Opened"
-      : item.ageUnknown
-        ? "Post date unknown, not opened"
-        : "Not opened";
-    metaRow.textContent = `${authorText} · ${statusText}`;
-
-    const actions = document.createElement("div");
-    actions.className = "history-actions";
-
-    const openBtn = document.createElement("a");
-    openBtn.className = "mini-btn accent";
-    openBtn.href = item.url;
-    openBtn.target = "_blank";
-    openBtn.rel = "noopener noreferrer";
-    openBtn.textContent = "Open";
-    openBtn.setAttribute("aria-label", `Open ${label}`);
-
-    const copyBtn = document.createElement("button");
-    copyBtn.className = "mini-btn";
-    copyBtn.type = "button";
-    copyBtn.textContent = "Copy";
-    copyBtn.setAttribute("aria-label", `Copy ${label}`);
-    copyBtn.addEventListener("click", async () => {
-      try {
-        await navigator.clipboard.writeText(item.url);
-        showFeedback(`Copied ${label}`);
-      } catch {
-        showFeedback("Clipboard unavailable.", true);
+function buildPresetMenu() {
+  for (const preset of [...Lib.PRESETS, { label: "Another link", prefix: "" }]) {
+    const item = els.presetTemplate.content.firstElementChild.cloneNode(true);
+    item.dataset.prefix = preset.prefix;
+    item.querySelector(".name").textContent = preset.label;
+    item.querySelector(".hint").textContent = preset.prefix;
+    item.addEventListener("click", async () => {
+      togglePresetMenu(false);
+      if (!preset.prefix) {
+        els.targetPrefix.focus();
+        els.targetPrefix.select();
+        showFeedback("Paste the start of the link, without the code at the end.");
+        return;
       }
+      els.presetBtn.focus();
+      if (await choosePreset(preset)) showFeedback(`Looking for ${preset.label} links.`);
     });
-
-    actions.append(openBtn, copyBtn);
-
-    if (isSafeHttpsUrl(item.tweetUrl)) {
-      const postBtn = document.createElement("a");
-      postBtn.className = "mini-btn";
-      postBtn.href = item.tweetUrl;
-      postBtn.target = "_blank";
-      postBtn.rel = "noopener noreferrer";
-      postBtn.textContent = "Post";
-      postBtn.setAttribute("aria-label", `See the post for ${label}`);
-      actions.appendChild(postBtn);
-    }
-
-    card.append(top, metaRow, actions);
-    els.historyList.appendChild(card);
+    els.presetMenu.append(item);
   }
+}
+
+function togglePresetMenu(open) {
+  els.presetMenu.hidden = !open;
+  els.presetBtn.setAttribute("aria-expanded", String(open));
+  if (open) {
+    const items = [...els.presetMenu.children];
+    (items.find((i) => i.getAttribute("aria-checked") === "true") || items[0]).focus();
+  }
+}
+
+function showSettings(open) {
+  els.settingsView.hidden = !open;
+  els.mainView.hidden = open;
+  (open ? els.closeSettingsBtn : els.openSettingsBtn).focus();
+}
+
+// The latest link, if it was found in the last minute and fits the address shown.
+function freshToken(state) {
+  const item = Array.isArray(state.history) ? state.history[0] : null;
+  if (!item || !item.token || Date.now() - item.detectedAt > FOUND_SHOWN_MS) return "";
+  return Lib.matchTargetUrl(item.url, state.settings.targetPrefix) ? item.token : "";
+}
+
+// The line after the address fills up until the next check. A link found in the
+// last minute completes the address instead.
+function syncGap(view, endsAt, remainSec, intervalSec, token) {
+  els.gapFill.classList.toggle("found-now", Boolean(token));
+  setText(els.gapFill, token);
+  if (token) return;
+  if (cycle.endsAt !== endsAt) {
+    cycle = { endsAt, totalSec: Math.max(intervalSec, remainSec) };
+  }
+  const done = view === "watching" ? 1 - remainSec / cycle.totalSec : 0;
+  els.gapFill.style.width = `${Math.round(done * 100)}%`;
+}
+
+function syncStatus(state) {
+  const s = settingsOf(state);
+  const view = viewOf(state);
+  els.app.dataset.state = view;
+  els.app.toggleAttribute("data-awake", view === "watching" || view === "waiting");
+
+  const checkSec = Math.max(0, Math.ceil(((Number(state.nextReloadAt) || 0) - Date.now()) / 1000));
+  const waitSec = Math.max(0, Math.ceil(((Number(state.rateLimitedUntil) || 0) - Date.now()) / 1000));
+
+  const text = {
+    first: ["Choose a link to look for", ""],
+    paused: ["Paused", ""],
+    lost: ["Not watching", ""],
+    waiting: ["Waiting for X", `Watching again in ${Lib.formatCountdownShort(waitSec)}`],
+    watching: ["Watching", checkSec > 0 ? `Next check in ${checkSec}s` : "Checking now"],
+  }[view];
+  setText(els.statusText, text[0]);
+  setText(els.statusDetail, text[1]);
+  els.statusDetail.hidden = !text[1];
+
+  const running = view === "watching" || view === "waiting";
+  setText(els.toggleBtn, running ? "Pause" : view === "lost" ? "Resume" : "Start watching");
+  els.toggleBtn.classList.toggle("go", !running);
+  els.toggleBtn.hidden = view === "first";
+
+  els.notice.hidden = view !== "lost" && view !== "waiting";
+  els.stopBtn.hidden = view !== "lost";
+  els.retryNowBtn.hidden = view !== "waiting";
+  setText(
+    els.noticeText,
+    view === "lost"
+      ? "The X tab left the search page. Check you're signed in to X, then resume."
+      : view === "waiting"
+        ? "X limits how often you can search."
+        : ""
+  );
+
+  syncGap(view, state.nextReloadAt, checkSec, s.intervalSec, freshToken(state));
+  return view;
+}
+
+function describeAge(item) {
+  if (item.ageUnknown) return { text: "Time unknown", ts: null };
+  const ts = Number.isFinite(item.publishedAt) ? item.publishedAt : item.detectedAt;
+  return { text: Lib.formatAge(ts), ts };
+}
+
+function buildRow(item) {
+  const row = els.rowTemplate.content.firstElementChild.cloneNode(true);
+  const get = (selector) => row.querySelector(selector);
+  const name = item.token || "link";
+  row.classList.toggle("new", !item.opened);
+
+  const code = get(".code");
+  code.href = item.url;
+  code.textContent = name;
+  code.title = item.url;
+  const open = get(".open");
+  open.href = item.url;
+  open.setAttribute("aria-label", `Open ${name}`);
+  // Same address as the Open link beside it: one stop for the keyboard is enough.
+  if (!item.opened) code.tabIndex = -1;
+  for (const link of [code, open]) {
+    // "auxclick" is the middle button, which opens links too.
+    for (const type of ["click", "auxclick"]) {
+      link.addEventListener(type, (event) => {
+        if (event.button !== 2 && !item.opened) send({ type: "MARK_OPENED", key: item.key });
+      });
+    }
+  }
+
+  get(".author").textContent = item.author ? `@${item.author}` : "Unknown author";
+  const age = describeAge(item);
+  get(".age").textContent = age.text;
+  if (age.ts) get(".age").dataset.ts = String(age.ts);
+  else if (!item.opened) get(".age").title = "Not opened automatically, it could be an old post.";
+
+  const copy = get(".copy");
+  copy.setAttribute("aria-label", `Copy ${name}`);
+  copy.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(item.url);
+      showFeedback("Link copied.");
+    } catch {
+      showFeedback("Could not copy the link.", true);
+    }
+  });
+
+  const post = get(".post");
+  if (isSafeHttpsUrl(item.tweetUrl)) {
+    post.href = item.tweetUrl;
+    post.setAttribute("aria-label", `See the post for ${name}`);
+  } else {
+    post.style.visibility = "hidden";
+  }
+  return row;
+}
+
+let shownHistory = "";
+
+function renderHistory(state, view) {
+  const list = (Array.isArray(state.history) ? state.history : []).filter(
+    (item) => item && isSafeHttpsUrl(item.url)
+  );
+  els.found.hidden = list.length === 0;
+  els.empty.hidden = list.length > 0 || view === "first";
+  setText(els.foundTitle, `${plural(list.length, "link")} found`);
+
+  const maxAge = settingsOf(state).maxAgeSec;
+  setText(
+    els.empty,
+    maxAge > 0
+      ? `No links yet. Posts older than ${describeDuration(maxAge)} are skipped.`
+      : "No links yet."
+  );
+
+  // Rebuilding an unchanged list would lose the scroll position and the focus.
+  const signature = JSON.stringify(list.map((item) => [item.key, item.url, item.opened]));
+  if (signature === shownHistory) return;
+  shownHistory = signature;
+  els.historyList.replaceChildren(...list.map(buildRow));
 }
 
 function render(state) {
   if (!state || typeof state !== "object" || !state.settings) return;
   currentState = state;
-  const s = { ...Lib.DEFAULT_SETTINGS, ...state.settings };
+  const s = settingsOf(state);
+  const view = syncStatus(state);
+  const first = view === "first";
 
-  syncStatusAndCooldown(state);
-
-  const isWatching = s.enabled && state.watchedTabId != null;
-  els.toggleBtn.textContent = isWatching
-    ? "Pause"
-    : s.enabled
-      ? "Resume Watching"
-      : "Start Watching";
-  els.toggleBtn.classList.toggle("stop", isWatching);
-
-  if (document.activeElement !== els.targetPrefix) {
-    els.targetPrefix.value = s.targetPrefix;
+  els.picker.hidden = !first;
+  els.firstStart.hidden = !first;
+  const preset = Lib.PRESETS.find((p) => p.prefix === s.targetPrefix);
+  const showOther = choosingOther || !preset;
+  els.address.hidden = first && !showOther;
+  els.prefixHint.hidden = !first || !showOther || Boolean(els.prefixError.textContent || suggestedPrefix);
+  if (first) {
+    const chosen = showOther ? "other" : preset.id;
+    for (const radio of els.picker.querySelectorAll("input")) {
+      radio.checked = radio.value === chosen;
+    }
   }
-  renderPresets(s.targetPrefix);
+  for (const item of els.presetMenu.children) {
+    item.setAttribute("aria-checked", String(item.dataset.prefix === (preset ? preset.prefix : "")));
+  }
+
+  const editing =
+    document.activeElement === els.targetPrefix || els.prefixError.textContent || suggestedPrefix || (first && choosingOther);
+  if (!editing) setPrefixValue(s.targetPrefix);
 
   if (document.activeElement !== els.intervalSec) {
     els.intervalSec.value = String(s.intervalSec);
@@ -252,19 +422,13 @@ function render(state) {
   if (document.activeElement !== els.maxAgeSec) {
     els.maxAgeSec.value = String(s.maxAgeSec);
   }
+  for (const key of CHECKBOXES) els[key].checked = s[key];
 
-  els.autoOpen.checked = s.autoOpen;
-  els.pauseAfterAutoOpen.checked = s.pauseAfterAutoOpen;
-  els.soundEnabled.checked = s.soundEnabled;
-  els.notificationsEnabled.checked = s.notificationsEnabled;
-  els.ignoreQuoted.checked = s.ignoreQuoted;
+  const seen = Number(state.seenCount) || 0;
+  setText(els.seenText, seen > 0 ? `${plural(seen, "link")} already seen` : "No links seen yet");
+  els.clearSeenBtn.disabled = seen === 0;
 
-  els.seenCount.textContent = String(state.seenCount || 0);
-  els.hitsCount.textContent = String(
-    Array.isArray(state.history) ? state.history.length : 0
-  );
-
-  renderHistory(state.history);
+  renderHistory(state, view);
 }
 
 async function updateSettings(patch) {
@@ -277,7 +441,7 @@ async function updateSettings(patch) {
   return true;
 }
 
-async function commitTargetPrefix() {
+async function commitTargetPrefix(keepAsTyped = false) {
   const raw = els.targetPrefix.value.trim();
   const cleaned = Lib.normalizeTargetPrefix(raw);
   // Pasting a whole link, or just the site, of a preset means the preset itself.
@@ -286,81 +450,165 @@ async function commitTargetPrefix() {
     (p) => Lib.matchTargetUrl(fullUrl, p.prefix) || (cleaned && p.prefix.startsWith(cleaned))
   );
   const normalized = preset ? preset.prefix : cleaned;
-  if (!normalized) {
-    if (currentState && currentState.settings) {
-      els.targetPrefix.value = currentState.settings.targetPrefix;
-    }
-    lastRejectedAt = Date.now();
-    showFeedback("That can't be watched. Try claude.ai/referral/ or site.com/redeem?code=", true);
+  const shorter = preset || keepAsTyped === true ? "" : Lib.withoutCode(raw);
+  suggest(shorter);
+  if (shorter) {
+    els.keepTypedBtn.hidden = !cleaned;
     return false;
   }
-  els.targetPrefix.value = normalized;
+  if (!normalized) {
+    // While watching, the field must keep showing what is really being watched.
+    if (currentState && currentState.settings.enabled) {
+      setPrefixValue(currentState.settings.targetPrefix);
+      showFeedback(prefixProblem(raw), true);
+    } else {
+      setPrefixError(prefixProblem(raw));
+      els.prefixHint.hidden = true;
+    }
+    return false;
+  }
+  setPrefixError("");
+  if (preset) choosingOther = false;
+  setPrefixValue(normalized);
+  const changed = currentState && currentState.settings.targetPrefix !== normalized;
   const ok = await updateSettings({ targetPrefix: normalized });
-  if (ok) showFeedback("Saved.");
+  if (ok && changed) showFeedback("Saved.");
   return ok;
 }
 
+function sayNoAnswer() {
+  showFeedback("The extension isn't answering. Close this and open it again.", true);
+}
+
+async function toggleWatching() {
+  if (!currentState) {
+    sayNoAnswer();
+    return;
+  }
+  const running = currentState.settings.enabled && currentState.watchedTabId != null;
+  // Don't start on the old address when the one just typed is refused.
+  if (!running && els.targetPrefix.value.trim() !== currentState.settings.targetPrefix) {
+    if (!(await commitTargetPrefix())) return;
+  }
+  const next = await send({ type: "TOGGLE_ENABLED", enabled: !running });
+  if (!next || next.ok === false) {
+    showFeedback(running ? "Could not pause." : "Could not start.", true);
+    return;
+  }
+  render(next);
+}
+
 function bindEvents() {
-  els.toggleBtn.addEventListener("click", async () => {
-    if (els.toggleBtn.disabled) return;
-    els.toggleBtn.disabled = true;
-    try {
-      // Don't start on the old address when the one just typed is refused.
-      const saved = currentState && currentState.settings.targetPrefix;
-      const typed = els.targetPrefix.value.trim();
-      if (lastRejectedAt && Date.now() - lastRejectedAt < 1000) return;
-      if (typed !== saved && !(await commitTargetPrefix())) return;
-      const s = currentState && currentState.settings;
-      const isWatching = Boolean(s && s.enabled && currentState.watchedTabId != null);
-      const next = await send({ type: "TOGGLE_ENABLED", enabled: !isWatching });
-      if (!next || next.ok === false) {
-        showFeedback("Could not toggle watcher.", true);
-        return;
+  for (const button of [els.toggleBtn, els.startBtn]) {
+    button.addEventListener("click", () => runOnce(button, toggleWatching));
+  }
+  els.stopBtn.addEventListener("click", () =>
+    runOnce(els.stopBtn, async () => {
+      const next = await send({ type: "TOGGLE_ENABLED", enabled: false });
+      if (next && next.ok !== false) render(next);
+      else showFeedback("Could not pause.", true);
+    })
+  );
+
+  document.addEventListener("pointerdown", () => (usingKeyboard = false), true);
+  document.addEventListener(
+    "keydown",
+    (event) => {
+      usingKeyboard = true;
+      if (event.key === "Escape" && !els.settingsView.hidden) {
+        event.preventDefault();
+        showSettings(false);
       }
-      render(next);
-      showFeedback(next.settings && next.settings.enabled ? "Watching X." : "Paused.");
-    } finally {
-      els.toggleBtn.disabled = false;
+    },
+    true
+  );
+
+  els.openSettingsBtn.addEventListener("click", () => showSettings(true));
+  els.closeSettingsBtn.addEventListener("click", () => showSettings(false));
+
+  els.presetBtn.addEventListener("click", () => togglePresetMenu(els.presetMenu.hidden));
+  els.presetBtn.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowDown") return;
+    event.preventDefault();
+    togglePresetMenu(true);
+  });
+  els.presetMenu.addEventListener("keydown", (event) => {
+    const items = [...els.presetMenu.children];
+    const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+    if (step) {
+      event.preventDefault();
+      const index = items.indexOf(document.activeElement);
+      items[(index + step + items.length) % items.length].focus();
+    } else if (event.key === "Home" || event.key === "End") {
+      event.preventDefault();
+      items.at(event.key === "Home" ? 0 : -1).focus();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      togglePresetMenu(false);
+      els.presetBtn.focus();
     }
   });
+  document.addEventListener("focusin", (event) => {
+    if (!els.address.contains(event.target)) togglePresetMenu(false);
+  });
+  document.addEventListener("mousedown", (event) => {
+    if (!els.address.contains(event.target)) togglePresetMenu(false);
+  });
 
-  els.openSearchBtn.addEventListener("click", async () => {
-    els.openSearchBtn.disabled = true;
-    try {
+  els.openSearchBtn.addEventListener("click", () =>
+    runOnce(els.openSearchBtn, async () => {
       const next = await send({ type: "OPEN_OR_FOCUS_SEARCH", enable: false });
       if (!next || next.ok === false) {
         showFeedback("Could not open X search.", true);
         return;
       }
       render(next);
-    } finally {
-      els.openSearchBtn.disabled = false;
-    }
-  });
+    })
+  );
 
-  els.retryNowBtn.addEventListener("click", async () => {
-    els.retryNowBtn.disabled = true;
-    try {
+  els.retryNowBtn.addEventListener("click", () =>
+    runOnce(els.retryNowBtn, async () => {
       const next = await send({ type: "RETRY_NOW" });
       if (!next || next.ok === false) {
         showFeedback("Could not reload X.", true);
         return;
       }
       render(next);
-      showFeedback("Reloading X...");
-    } finally {
-      els.retryNowBtn.disabled = false;
-    }
-  });
+      showFeedback("Reloading X.");
+    })
+  );
 
   // Select everything on the first click, so pasting replaces the old address.
-  els.targetPrefix.addEventListener("mousedown", (event) => {
+  els.address.addEventListener("mousedown", (event) => {
     if (document.activeElement === els.targetPrefix) return;
+    if (event.target.closest("button")) return;
     event.preventDefault();
     els.targetPrefix.focus();
     els.targetPrefix.select();
   });
-  els.targetPrefix.addEventListener("change", commitTargetPrefix);
+  els.targetPrefix.addEventListener("input", () => {
+    setPrefixError("");
+    suggest("");
+    els.prefixHint.hidden = els.app.dataset.state !== "first";
+    syncPrefixWidth();
+  });
+  els.targetPrefix.addEventListener("change", () => commitTargetPrefix());
+  els.useSuggestionBtn.addEventListener("click", () =>
+    runOnce(els.useSuggestionBtn, async () => {
+      setPrefixValue(suggestedPrefix);
+      await commitTargetPrefix(true);
+    })
+  );
+  els.keepTypedBtn.addEventListener("click", () =>
+    runOnce(els.keepTypedBtn, () => commitTargetPrefix(true))
+  );
+  els.targetPrefix.addEventListener("blur", () => {
+    const running = currentState && currentState.settings.enabled;
+    // While watching, the field must show what is really being watched.
+    if (running && !els.targetPrefix.value.trim()) {
+      setPrefixValue(currentState.settings.targetPrefix);
+    }
+  });
   els.targetPrefix.addEventListener("keydown", (event) => {
     if (event.key === "Enter") {
       event.preventDefault();
@@ -379,7 +627,7 @@ function bindEvents() {
     const ok = await updateSettings({ intervalSec: Number(raw) });
     if (!ok) return;
     els.intervalSec.value = String(currentState.settings.intervalSec);
-    showFeedback(`Refreshing every ${els.intervalSec.value}s.`);
+    showFeedback(`Checking every ${els.intervalSec.value} seconds.`);
   });
 
   els.maxAgeSec.addEventListener("change", async () => {
@@ -393,28 +641,20 @@ function bindEvents() {
     const ok = await updateSettings({ maxAgeSec: Number(raw) });
     if (!ok) return;
     els.maxAgeSec.value = String(currentState.settings.maxAgeSec);
-    showFeedback("Max age saved.");
+    showFeedback("Saved.");
   });
 
-  const checkboxKeys = [
-    "autoOpen",
-    "pauseAfterAutoOpen",
-    "soundEnabled",
-    "notificationsEnabled",
-    "ignoreQuoted",
-  ];
-  for (const key of checkboxKeys) {
+  for (const key of CHECKBOXES) {
     els[key].addEventListener("change", () => {
       updateSettings({ [key]: els[key].checked });
     });
   }
 
-  els.testAlertBtn.addEventListener("click", async () => {
-    els.testAlertBtn.disabled = true;
-    try {
+  els.testAlertBtn.addEventListener("click", () =>
+    runOnce(els.testAlertBtn, async () => {
       const res = await send({ type: "TEST_ALERT" });
       if (!res) {
-        showFeedback("Alert failed — check browser permissions.", true);
+        showFeedback("The alert failed. Check the browser's permissions.", true);
       } else if (res.soundOk && res.notificationOk) {
         showFeedback("Sent. Nothing on screen? Check Do Not Disturb and browser notifications.");
       } else if (res.soundOk) {
@@ -422,32 +662,34 @@ function bindEvents() {
       } else if (res.notificationOk) {
         showFeedback("Notification sent, but the sound could not play.", true);
       } else {
-        showFeedback("Alert failed — check browser permissions.", true);
+        showFeedback("The alert failed. Check the browser's permissions.", true);
       }
-    } finally {
-      els.testAlertBtn.disabled = false;
-    }
-  });
+    })
+  );
 
-  els.clearSeenBtn.addEventListener("click", async () => {
-    const next = await send({ type: "CLEAR_SEEN" });
-    if (!next || next.ok === false) {
-      showFeedback("Could not clear seen links.", true);
-      return;
-    }
-    render(next);
-    showFeedback("Done. Links already seen can come up again.");
-  });
+  els.clearSeenBtn.addEventListener("click", () =>
+    runOnce(els.clearSeenBtn, async () => {
+      const next = await send({ type: "CLEAR_SEEN" });
+      if (!next || next.ok === false) {
+        showFeedback("Could not clear seen links.", true);
+        return;
+      }
+      render(next);
+      showFeedback("Done. Links already seen can come up again.");
+    })
+  );
 
-  els.clearHistoryBtn.addEventListener("click", async () => {
-    const next = await send({ type: "CLEAR_HISTORY" });
-    if (!next || next.ok === false) {
-      showFeedback("Could not clear history.", true);
-      return;
-    }
-    render(next);
-    showFeedback("History cleared.");
-  });
+  els.clearHistoryBtn.addEventListener("click", () =>
+    runOnce(els.clearHistoryBtn, async () => {
+      const next = await send({ type: "CLEAR_HISTORY" });
+      if (!next || next.ok === false) {
+        showFeedback("Could not clear the list.", true);
+        return;
+      }
+      render(next);
+      showFeedback("List cleared.");
+    })
+  );
 
   chrome.runtime.onMessage.addListener((msg) => {
     if (!msg || typeof msg !== "object") return;
@@ -460,23 +702,30 @@ function bindEvents() {
 }
 
 async function init() {
+  buildPicker();
+  buildPresetMenu();
   bindEvents();
-  const state = await send({ type: "GET_STATE" });
-  if (state) render(state);
+  render(await send({ type: "GET_STATE" }));
+  if (!currentState) sayNoAnswer();
 
   let tick = 0;
   setInterval(() => {
     tick += 1;
     if (!currentState) return;
-    syncStatusAndCooldown(currentState);
-    if (
-      tick % 5 === 0 &&
-      Array.isArray(currentState.history) &&
-      currentState.history.length > 0
-    ) {
+    const view = syncStatus(currentState);
+
+    // The page picks its next check after each reload and can move it meanwhile.
+    const now = Date.now();
+    const pollMs = now >= (currentState.nextReloadAt || 0) ? 1500 : 5000;
+    if (view === "watching" && now - lastPollAt > pollMs) {
+      lastPollAt = now;
+      send({ type: "GET_STATE" }).then(render);
+    }
+
+    if (tick % 5 === 0) {
       // Only refresh the ages: rebuilding the list would steal keyboard focus.
       for (const el of els.historyList.querySelectorAll("[data-ts]")) {
-        el.textContent = Lib.formatAge(Number(el.dataset.ts));
+        setText(el, Lib.formatAge(Number(el.dataset.ts)));
       }
     }
   }, 1000);

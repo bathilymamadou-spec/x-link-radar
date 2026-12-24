@@ -7,6 +7,28 @@ const Lib = require("../extension/src/lib/matcher.js");
 const GraphQL = require("../extension/src/lib/graphql-parser.js");
 
 describe("normalizeTargetPrefix and parseTargetPrefix", () => {
+  it("finds the address without its code in a whole link", () => {
+    for (const [raw, expected] of [
+      ["https://coolapp.com/invite/AbC1234", "coolapp.com/invite/"],
+      ["discord.gg/x7Yz91", "discord.gg/"],
+      ["site.com/redeem?code=ZX81QQ", "site.com/redeem?code="],
+      ["site.com/invite/aB123?utm_source=x", "site.com/invite/"],
+      ["site.com/invite", ""],
+      ["site.com/Invite", ""],
+      ["site.com/referrals", ""],
+      ["site.com/AbC1234/", ""],
+      ["bit.ly/AbC1234", ""],
+      ["claude.ai", ""],
+    ]) {
+      assert.equal(Lib.withoutCode(raw), expected, raw);
+    }
+  });
+
+  it("recognises short links", () => {
+    assert.equal(Lib.isShortLink("https://www.bit.ly/abc"), true);
+    assert.equal(Lib.isShortLink("claude.ai/referral/"), false);
+  });
+
   it("normalizes path, single-param, and multi-param prefixes and rejects invalid hosts", () => {
     assert.equal(Lib.normalizeTargetPrefix("https://www.Claude.ai/referral"), "claude.ai/referral/");
     assert.equal(Lib.normalizeTargetPrefix("discord.gg"), "discord.gg/");

@@ -54,6 +54,7 @@ function createHarness(initialLocal = {}, initialSession = {}, initialTabs = [])
     };
   }
 
+  const toolbar = { badge: null, icon: null, title: null };
   const chrome = {
     runtime: {
       id: EXT_ID,
@@ -116,7 +117,10 @@ function createHarness(initialLocal = {}, initialSession = {}, initialTabs = [])
     },
     action: {
       async setBadgeBackgroundColor() {},
-      async setBadgeText() {},
+      async setBadgeText({ text }) { toolbar.badge = text; },
+      async setBadgeTextColor() {},
+      async setIcon({ path }) { toolbar.icon = path[16]; },
+      async setTitle({ title }) { toolbar.title = title; },
     },
     offscreen: {
       async createDocument() {},
@@ -168,13 +172,14 @@ function createHarness(initialLocal = {}, initialSession = {}, initialTabs = [])
     createdTabs,
     reloadedTabs,
     notifications,
+    toolbar,
     sendMessage,
     advanceMs: (ms) => { clock += ms; },
     now: () => clock,
     triggerAlarm: () => alarmListener && alarmListener({ name: "watchdog" }),
     clickNotifButton: (id, idx) => Promise.all(notifBtnListeners.map((fn) => fn(id, idx))),
-    install: async () => {
-      installedListeners.forEach((fn) => fn({ reason: "update" }));
+    install: async (reason = "install") => {
+      installedListeners.forEach((fn) => fn({ reason }));
       await new Promise((resolve) => setTimeout(resolve, 20));
     },
     closeTab: async (id) => {
@@ -487,5 +492,49 @@ describe("background security and lifecycle hardening", () => {
     await h.closeTab(1);
     assert.equal(h.localStore.settings.enabled, false);
     assert.equal(h.sessionStore.watchedTabId, null);
+  });
+
+  it("shows its state in the toolbar", async () => {
+    const h = createHarness({ settings: ON }, {}, [{ id: 1, windowId: 1, url: WATCHED_URL }]);
+    await h.install();
+    assert.match(h.toolbar.icon, /watching/);
+    assert.equal(h.toolbar.badge, "");
+    await h.sendMessage({ type: "TOGGLE_ENABLED", enabled: false }, h.popupSender);
+    assert.match(h.toolbar.icon, /paused/);
+    assert.match(h.toolbar.title, /paused/);
+  });
+
+  it("marks a link as opened from the popup or the watched tab, nowhere else", async () => {
+    for (const from of ["popupSender", "watchedSender"]) {
+      const item = { key: "k1", token: "Pass0001", url: "https://claude.ai/referral/Pass0001", opened: false };
+      const h = createHarness(
+        {
+          settings: ON,
+          history: [item],
+          seenCodes: { k1: { ts: Date.parse("2026-12-24T18:00:00Z"), status: "notified" } },
+        },
+        { watchedTabId: 1 }
+      );
+      const otherTab = { ...h.watchedSender, tab: { ...h.watchedSender.tab, id: 99 } };
+      const refused = await h.sendMessage({ type: "MARK_OPENED", key: "k1" }, otherTab);
+      assert.equal(refused.ok, false);
+      assert.equal(h.localStore.history[0].opened, false);
+      await h.sendMessage({ type: "MARK_OPENED", key: "k1" }, h[from]);
+      assert.equal(h.localStore.history[0].opened, true, from);
+      assert.equal(h.localStore.seenCodes.k1.status, "opened", from);
+    }
+  });
+
+  it("shows the first-run screen to new users only", async () => {
+    const fresh = createHarness();
+    await fresh.install();
+    assert.equal((await fresh.sendMessage({ type: "GET_STATE" }, fresh.popupSender)).started, false);
+    await fresh.sendMessage({ type: "TOGGLE_ENABLED", enabled: true }, fresh.popupSender);
+    await fresh.sendMessage({ type: "TOGGLE_ENABLED", enabled: false }, fresh.popupSender);
+    assert.equal((await fresh.sendMessage({ type: "GET_STATE" }, fresh.popupSender)).started, true);
+
+    const updated = createHarness();
+    await updated.install("update");
+    assert.equal((await updated.sendMessage({ type: "GET_STATE" }, updated.popupSender)).started, true);
   });
 });

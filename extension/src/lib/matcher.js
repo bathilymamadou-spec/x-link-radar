@@ -122,6 +122,32 @@
     return parseTargetPrefix(raw) ? cleanTargetPrefix(raw) : "";
   }
 
+  function isShortLink(raw) {
+    const host = String(raw).trim().replace(/^https?:\/\//i, "").split(/[/?#]/)[0];
+    return LINK_SHORTENERS.has(host.replace(/^www\./i, "").toLowerCase());
+  }
+
+  function looksLikeCode(text) {
+    return (
+      /^[A-Za-z0-9_-]{4,64}$/.test(text) &&
+      (/[A-Za-z].*\d|\d.*[A-Za-z]|[a-z][A-Z]/.test(text) || /^[A-Z]{6,}$/.test(text))
+    );
+  }
+
+  // People paste a whole invite link, and watching for that exact one finds
+  // nothing. Returns the address without what looks like a code, or "". It is a
+  // guess that widens the search, so the user has to agree before it is used.
+  function withoutCode(raw) {
+    const text = String(raw).trim().split("#")[0];
+    for (const part of [text, text.split("?")[0]]) {
+      const cut = Math.max(part.lastIndexOf("/"), part.lastIndexOf("="));
+      if (cut >= 0 && looksLikeCode(part.slice(cut + 1))) {
+        return normalizeTargetPrefix(part.slice(0, cut + 1));
+      }
+    }
+    return "";
+  }
+
   function parseTargetPrefix(raw) {
     const normalized = cleanTargetPrefix(raw);
     if (!normalized) return null;
@@ -518,6 +544,8 @@
     MIN_INTERVAL_SEC,
     DEFAULT_SETTINGS,
     normalizeTargetPrefix,
+    isShortLink,
+    withoutCode,
     parseTargetPrefix,
     buildSearchUrl,
     isTargetSearchUrl,

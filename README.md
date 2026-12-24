@@ -1,10 +1,12 @@
+<img src="extension/icons/icon128.png" width="96" alt="">
+
 # X Link Radar
 
 A Chrome extension (Brave and Edge too) that watches X search and opens fresh invite links the moment they're posted.
 
 I made it because the good ones, like Claude Pro guest passes, are gone within seconds, and refreshing X by hand gets old fast. It runs entirely in your browser with your own X session: no server, no API key, no tracking.
 
-<p align="center"><img src="docs/popup.png" width="340" alt="The X Link Radar popup, watching for Claude passes with one link found"></p>
+<p align="center"><img src="docs/popup.png" width="340" alt="The X Link Radar popup, watching for Claude passes, with a new code found"></p>
 
 ## Install
 
@@ -25,18 +27,18 @@ It isn't on the Chrome Web Store, so you add it by hand. It takes about two minu
 ## Use it
 
 1. Sign in to X in the same browser.
-2. Click the X Link Radar icon, pick a preset and click **Start Watching**.
-3. Leave the X tab it opens alone and do something else. When a link shows up, it opens in a new tab with a sound and a notification. Claiming it is up to you.
+2. Click the X Link Radar icon, choose what to look for and click **Start watching**.
+3. Leave the X tab it opens alone and do something else. When a new link shows up, it opens in a new tab with a sound and a notification, unless you untick those. Claiming it is up to you.
 
-You'll see this in the corner of the X tab while it's working:
+The gecko is green with its eye open while it's watching, grey and asleep when it isn't. You'll also see this bar in the corner of the X tab:
 
-<p align="center"><img src="docs/watching.png" width="400" alt="The status bar on X: watching, one link found"></p>
+<p align="center"><img src="docs/watching.png" width="400" alt="The bar on X: watching, with a new link to open"></p>
 
-**It skips links I can see on the page.** Only posts from the last 2 minutes count, because older links are usually taken. You can change that in **Advanced settings**.
+**It skips links I can see on the page.** Only posts from the last 2 minutes count, because older links are usually taken. You can change that in the settings.
 
-**X says it needs a break.** X limits how often you can search. The extension slows down before that happens, waits if it does, then carries on by itself.
+**It says "Waiting for X".** X limits how often you can search. The extension slows down before that happens, waits if it does, then carries on by itself.
 
-**No sound or notification?** Try **Test alert** in **Advanced settings**, and check that Do Not Disturb is off.
+**No sound or notification?** Try **Test alert** in the settings, and check that Do Not Disturb is off.
 
 To update, download the ZIP again, replace the files in the same folder, and click the reload arrow on the extension's card.
 
@@ -44,7 +46,7 @@ To update, download the ZIP again, replace the files in the same folder, and cli
 
 - **Claude Pass** (`claude.ai/referral/`): 7-day Claude Pro trials shared by subscribers. Only for people who have never had a paid Claude plan or trial, and Claude asks for a card.
 - **TestFlight** (`testflight.apple.com/join/`): public iOS and macOS betas, which close when they fill up.
-- **Anything else**: paste the start of the link, without the code at the end. `example.com/invite/` and `example.com/redeem?code=` both work. Short links like `bit.ly` don't, since you can't tell where they lead.
+- **Another link**: paste the start of the link, without the code at the end. `example.com/invite/` and `example.com/redeem?code=` both work. Short links like `bit.ly` don't, since you can't tell where they lead.
 
 ## Staying safe
 
@@ -57,7 +59,6 @@ It can only see X, not your other tabs. Your settings and the last 50 links stay
 ```bash
 npm run check   # syntax
 npm test        # unit tests, with a mocked browser
-npm run icons   # rebuild the icons (needs Python 3)
 ```
 
-No dependencies and no build step. Needs Chrome 120 or newer. Licensed under [MIT](LICENSE).
+No dependencies and no build step. The icons are drawn in [docs/icon](docs/icon). Needs Chrome 120 or newer. Licensed under [MIT](LICENSE).

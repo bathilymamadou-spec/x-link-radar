@@ -77,6 +77,7 @@ async function loadStore() {
       seenCodes: {},
       history: [],
       rateLimitedUntil: 0,
+      started: false,
     }),
     chrome.storage.session.get({
       watchedTabId: null,
@@ -98,6 +99,7 @@ async function loadStore() {
         : {},
     history: Array.isArray(localData.history) ? localData.history : [],
     rateLimitedUntil: Number(localData.rateLimitedUntil) || 0,
+    started: Boolean(localData.started),
     watchedTabId:
       typeof sessionData.watchedTabId === "number" ? sessionData.watchedTabId : null,
     lastHeartbeatAt: Number(sessionData.lastHeartbeatAt) || 0,
@@ -110,26 +112,39 @@ async function loadStore() {
   };
 }
 
+// The gecko's eye is open while it watches and shut when it doesn't. The badge
+// stays one or two characters long: anything wider hides the icon.
 async function updateBadge(store) {
   const { settings, sessionHits, rateLimitedUntil, watchedTabId } = store;
+  const waiting = settings.enabled && Number(rateLimitedUntil) > Date.now();
+  const lost = settings.enabled && watchedTabId == null;
+  const watching = settings.enabled && !lost;
+  const face = watching ? "watching" : "paused";
+  const status = lost
+    ? "not watching, the X tab is gone"
+    : waiting
+      ? "waiting for X's limit"
+      : watching
+        ? "watching"
+        : "paused";
+
+  let text = "";
+  if (lost || waiting) text = "!";
+  else if (sessionHits > 0) text = sessionHits > 9 ? "9+" : String(sessionHits);
+
   try {
-    if (settings.enabled && Number(rateLimitedUntil) > Date.now()) {
-      await chrome.action.setBadgeBackgroundColor({ color: "#d97706" });
-      await chrome.action.setBadgeText({ text: "WAIT" });
-    } else if (settings.enabled && watchedTabId == null) {
-      await chrome.action.setBadgeBackgroundColor({ color: "#d97706" });
-      await chrome.action.setBadgeText({ text: "!" });
-    } else if (settings.enabled) {
-      await chrome.action.setBadgeBackgroundColor({ color: "#16a34a" });
-      await chrome.action.setBadgeText({
-        text: sessionHits > 0 ? String(Math.min(sessionHits, 999)) : "ON",
-      });
-    } else {
-      await chrome.action.setBadgeBackgroundColor({ color: "#64748b" });
-      await chrome.action.setBadgeText({
-        text: sessionHits > 0 ? String(Math.min(sessionHits, 999)) : "",
-      });
-    }
+    await Promise.all([
+      chrome.action.setIcon({
+        path: {
+          16: `/icons/${face}-16.png`,
+          32: `/icons/${face}-32.png`,
+        },
+      }),
+      chrome.action.setTitle({ title: `X Link Radar: ${status}` }),
+      chrome.action.setBadgeText({ text }),
+      chrome.action.setBadgeBackgroundColor({ color: text === "!" ? "#ffc400" : "#1f7a1c" }),
+      chrome.action.setBadgeTextColor({ color: text === "!" ? "#1b1f1b" : "#ffffff" }),
+    ]);
   } catch {
     // Ignore badge errors.
   }
@@ -156,6 +171,8 @@ function buildPublicState(store, tabId) {
     sessionHits: store.sessionHits,
     seenCount: Object.keys(store.seenCodes).length,
     rateLimitedUntil: store.rateLimitedUntil || 0,
+    nextReloadAt: store.nextReloadAt || 0,
+    started: store.started,
     defaultSearchUrl: Lib.buildSearchUrl(store.settings.targetPrefix),
   };
 }
@@ -290,11 +307,11 @@ async function popNotificationTarget(notifId, removeAfter = true) {
 async function showMatchNotification(item, isTest = false) {
   try {
     const notifId = `xlr-${isTest ? "test" : item.token}-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
-    const authorLabel = item.author ? `@${item.author}` : "X (Latest)";
-    const ageNote = item.ageUnknown ? " · age unknown" : "";
+    const authorLabel = item.author ? ` from @${item.author}` : "";
+    const ageNote = item.ageUnknown ? ", age unknown" : "";
     const title = isTest
       ? "X Link Radar test"
-      : `New link (${authorLabel}${ageNote})`;
+      : `New link${authorLabel}${ageNote}`;
     const message = isTest
       ? "Desktop notifications are working."
       : item.url;
@@ -572,11 +589,14 @@ async function openOrFocusSearchUnlocked(enableMonitoring, preloadedStore) {
 
   store.watchedTabId = targetTab && typeof targetTab.id === "number" ? targetTab.id : null;
   store.lastHeartbeatAt = Date.now();
-  if (enableMonitoring) store.settings.enabled = true;
+  if (enableMonitoring) {
+    store.settings.enabled = true;
+    store.started = true;
+  }
   if (store.settings.enabled) await setTabKeepAlive(store.watchedTabId, true);
 
   await Promise.all([
-    chrome.storage.local.set({ settings: store.settings }),
+    chrome.storage.local.set({ settings: store.settings, started: store.started }),
     chrome.storage.session.set({
       watchedTabId: store.watchedTabId,
       lastHeartbeatAt: store.lastHeartbeatAt,
@@ -679,9 +699,11 @@ function markOpened(key) {
   if (!key) return Promise.resolve();
   return enqueueMutation(async () => {
     const store = await loadStore();
-    if (!Object.hasOwn(store.seenCodes, key)) return;
-    store.seenCodes[key].status = "opened";
-    await chrome.storage.local.set({ seenCodes: store.seenCodes });
+    if (Object.hasOwn(store.seenCodes, key)) store.seenCodes[key].status = "opened";
+    const item = store.history.find((h) => h.key === key);
+    if (item) item.opened = true;
+    await chrome.storage.local.set({ seenCodes: store.seenCodes, history: store.history });
+    await broadcastState(store);
   });
 }
 
@@ -754,7 +776,11 @@ async function resumeOrPause(reloadTab) {
 chrome.runtime.onInstalled.addListener((details) => {
   // Browser updates fire this too, but only our own update kills the content script.
   const reloadTab = details.reason === "install" || details.reason === "update";
-  enqueueMutation(() => resumeOrPause(reloadTab)).catch(() => {});
+  enqueueMutation(async () => {
+    // Someone updating already knows how it works: skip the first-run screen.
+    if (details.reason === "update") await chrome.storage.local.set({ started: true });
+    await resumeOrPause(reloadTab);
+  }).catch(() => {});
 });
 
 chrome.runtime.onStartup.addListener(() => {
@@ -834,11 +860,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           }
 
           store.settings.enabled = nextEnabled;
+          store.started = true;
           await setTabKeepAlive(store.watchedTabId, nextEnabled);
           await Promise.all([
             chrome.storage.local.set({
               settings: store.settings,
               rateLimitedUntil: store.rateLimitedUntil,
+              started: true,
             }),
             chrome.storage.session.set({
               watchedTabId: store.watchedTabId,
@@ -890,6 +918,21 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       case "OPEN_OR_FOCUS_SEARCH": {
         if (!fromExtPage) return { ok: false, reason: "unauthorized" };
         return openOrFocusSearch(Boolean(msg.enable));
+      }
+
+      case "MARK_OPENED": {
+        if (!fromExtPage) {
+          const store = await loadStore();
+          if (
+            senderTabId == null ||
+            senderTabId !== store.watchedTabId ||
+            !isAllowedXTab(sender, store.settings.targetPrefix)
+          ) {
+            return { ok: false, reason: "unauthorized" };
+          }
+        }
+        await markOpened(typeof msg.key === "string" ? msg.key : "");
+        return { ok: true };
       }
 
       case "HEARTBEAT": {
