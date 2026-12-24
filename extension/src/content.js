@@ -28,6 +28,8 @@
   let adaptiveIntervalSec = null;
   let lastPillClickAt = 0;
   let lastClaimAttemptAt = 0;
+  let lastStateRefreshAt = 0;
+  let hasState = false;
   let lastErrorReportAt = 0;
   let lastUrl = location.href;
   let toastTimer = null;
@@ -236,9 +238,11 @@
   }
 
   async function refreshStateFromBackground() {
+    lastStateRefreshAt = Date.now();
     const state = await safeSendMessage({
       type: "GET_STATE",
     });
+    if (state) hasState = true;
     applyState(state);
     if (isActiveOnThisPage()) {
       sendHeartbeat();
@@ -1092,6 +1096,14 @@
           lastUrl = location.href;
           refreshStateFromBackground();
           signalMainHookReady();
+        }
+
+        // No answer yet: the watched address is unknown, so don't check it. Once
+        // answered, only ask again while watching is on but no longer done here.
+        const needsState =
+          !hasState || (settings.enabled && !isWatchedTab && isOnSearchPage());
+        if (needsState && Date.now() - lastStateRefreshAt >= 5000) {
+          refreshStateFromBackground();
         }
 
         if (isActiveOnThisPage()) {

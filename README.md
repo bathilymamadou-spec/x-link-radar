@@ -33,6 +33,8 @@ It works there too, but Firefox only accepts it as a temporary add-on: it's remo
 3. Type `about:debugging#/runtime/this-firefox` in the address bar and press Enter.
 4. Click **Load Temporary Add-on** and pick that `manifest.json`.
 
+**It stops after the page reloads?** Firefox isn't giving it permanent access to X. Click the X Link Radar icon, then **Allow access**. You can also turn on `x.com` in `about:addons` → X Link Radar → **Permissions**.
+
 ## Use it
 
 1. Sign in to X in the same browser.

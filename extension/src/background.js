@@ -843,6 +843,21 @@ chrome.runtime.onStartup.addListener(() => {
   enqueueMutation(() => resumeOrPause(false)).catch(() => {});
 });
 
+// Access to X was just allowed: the open X tab has to reload to get the content
+// script for good. The popup may have closed when the browser asked.
+chrome.permissions.onAdded.addListener(() => {
+  enqueueMutation(async () => {
+    const { settings, watchedTabId } = await loadStore();
+    if (!settings.enabled) return;
+    if (await isWatcherTabLive(watchedTabId, settings.targetPrefix)) {
+      await chrome.tabs.reload(watchedTabId);
+    } else {
+      await resumeOrPause(true);
+    }
+    await broadcastState(await loadStore());
+  }).catch(() => {});
+});
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || typeof msg !== "object") return false;
   if (!sender || sender.id !== chrome.runtime.id) {

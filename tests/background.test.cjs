@@ -26,6 +26,7 @@ function createHarness(initialLocal = {}, initialSession = {}, initialTabs = [],
   const notifClosedListeners = [];
   const removedListeners = [];
   const installedListeners = [];
+  const permissionListeners = [];
   let alarmListener = null;
   let clock = Date.parse("2026-12-24T18:00:00Z");
 
@@ -96,6 +97,9 @@ function createHarness(initialLocal = {}, initialSession = {}, initialTabs = [],
       async sendMessage() {},
       onRemoved: { addListener: (fn) => removedListeners.push(fn) },
       onUpdated: { addListener: () => {} },
+    },
+    permissions: {
+      onAdded: { addListener: (fn) => permissionListeners.push(fn) },
     },
     windows: {
       async update() {},
@@ -184,6 +188,10 @@ function createHarness(initialLocal = {}, initialSession = {}, initialTabs = [],
     clickNotifButton: (id, idx) => Promise.all(notifBtnListeners.map((fn) => fn(id, idx))),
     install: async (reason = "install") => {
       installedListeners.forEach((fn) => fn({ reason }));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    },
+    allowX: async () => {
+      permissionListeners.forEach((fn) => fn({ origins: ["https://x.com/*"] }));
       await new Promise((resolve) => setTimeout(resolve, 20));
     },
     closeTab: async (id) => {
@@ -552,6 +560,23 @@ describe("background security and lifecycle hardening", () => {
       assert.equal(h.localStore.history[0].opened, true, from);
       assert.equal(h.localStore.seenCodes.k1.status, "opened", from);
     }
+  });
+
+  it("picks the X tab up again once access to X is allowed", async () => {
+    const ON = { enabled: true, targetPrefix: "claude.ai/referral/" };
+    for (const watchedTabId of [1, null]) {
+      const h = createHarness({ settings: ON }, { watchedTabId }, [{ id: 1, url: WATCHED_URL }]);
+      await h.allowX();
+      assert.deepEqual(h.reloadedTabs, [1]);
+      assert.equal(h.sessionStore.watchedTabId, 1);
+      assert.equal(h.localStore.settings.enabled, true);
+    }
+
+    const paused = createHarness({ settings: { ...ON, enabled: false } }, {}, [
+      { id: 1, url: WATCHED_URL },
+    ]);
+    await paused.allowX();
+    assert.deepEqual(paused.reloadedTabs, []);
   });
 
   it("shows the first-run screen to new users only", async () => {

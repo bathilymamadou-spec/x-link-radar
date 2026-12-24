@@ -14,6 +14,7 @@ const els = Object.fromEntries(
     "noticeText",
     "stopBtn",
     "retryNowBtn",
+    "allowBtn",
     "picker",
     "address",
     "targetPrefix",
@@ -61,8 +62,10 @@ const CHECKBOXES = [
   "ignoreQuoted",
 ];
 const FOUND_SHOWN_MS = 60000;
+const X_ORIGINS = ["https://x.com/*", "https://twitter.com/*"];
 
 let currentState = null;
+let hasXAccess = true;
 let feedbackTimer = null;
 let choosingOther = false;
 let usingKeyboard = false;
@@ -134,7 +137,18 @@ function settingsOf(state) {
   return { ...Lib.DEFAULT_SETTINGS, ...(state && state.settings) };
 }
 
+// The browser can hold back the access to X, and people can turn it off. The
+// extension then only runs on the page when its icon is clicked, until a reload.
+async function checkXAccess() {
+  try {
+    hasXAccess = await chrome.permissions.contains({ origins: [X_ORIGINS[0]] });
+  } catch {
+    hasXAccess = true;
+  }
+}
+
 function viewOf(state) {
+  if (!hasXAccess) return "blocked";
   if (!state.started && !state.settings.enabled) return "first";
   if (!state.settings.enabled) return "paused";
   if (state.watchedTabId == null) return "lost";
@@ -279,6 +293,7 @@ function syncStatus(state) {
     first: ["Choose a link to look for", ""],
     paused: ["Paused", ""],
     lost: ["Not watching", ""],
+    blocked: ["No access to X", ""],
     waiting: ["Waiting for X", `Watching again in ${Lib.formatCountdownShort(waitSec)}`],
     watching: ["Watching", checkSec > 0 ? `Next check in ${checkSec}s` : "Checking now"],
   }[view];
@@ -289,18 +304,21 @@ function syncStatus(state) {
   const running = view === "watching" || view === "waiting";
   setText(els.toggleBtn, running ? "Pause" : view === "lost" ? "Resume" : "Start watching");
   els.toggleBtn.classList.toggle("go", !running);
-  els.toggleBtn.hidden = view === "first";
+  els.toggleBtn.hidden = view === "first" || view === "blocked";
 
-  els.notice.hidden = view !== "lost" && view !== "waiting";
+  els.notice.hidden = !["lost", "waiting", "blocked"].includes(view);
   els.stopBtn.hidden = view !== "lost";
   els.retryNowBtn.hidden = view !== "waiting";
+  els.allowBtn.hidden = view !== "blocked";
   setText(
     els.noticeText,
     view === "lost"
       ? "The X tab left the search page. Check you're signed in to X, then resume."
       : view === "waiting"
         ? "X limits how often you can search."
-        : ""
+        : view === "blocked"
+          ? "Your browser only lets this run on X when you click the icon, so it stops at each reload."
+          : ""
   );
 
   syncGap(view, state.nextReloadAt, checkSec, s.intervalSec, freshToken(state));
@@ -578,6 +596,17 @@ function bindEvents() {
     })
   );
 
+  els.allowBtn.addEventListener("click", () =>
+    runOnce(els.allowBtn, async () => {
+      // Nothing may be awaited before this: browsers only ask right after a click.
+      await chrome.permissions.request({ origins: X_ORIGINS }).catch(() => {});
+      await checkXAccess();
+      render(currentState);
+      if (hasXAccess) showFeedback("Access allowed.");
+      else showFeedback("Not allowed. You can also do it in the extension's permissions.", true);
+    })
+  );
+
   // Select everything on the first click, so pasting replaces the old address.
   els.address.addEventListener("mousedown", (event) => {
     if (document.activeElement === els.targetPrefix) return;
@@ -705,6 +734,13 @@ async function init() {
   buildPicker();
   buildPresetMenu();
   bindEvents();
+  for (const event of [chrome.permissions.onAdded, chrome.permissions.onRemoved]) {
+    event.addListener(async () => {
+      await checkXAccess();
+      render(currentState);
+    });
+  }
+  await checkXAccess();
   render(await send({ type: "GET_STATE" }));
   if (!currentState) sayNoAnswer();
 

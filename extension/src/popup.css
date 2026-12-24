@@ -267,7 +267,7 @@ input[type="radio"] {
   font-variant-numeric: tabular-nums;
 }
 
-[data-state="lost"] .status h2 {
+:is([data-state="lost"], [data-state="blocked"]) .status h2 {
   color: var(--bad);
 }
 
