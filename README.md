@@ -2,7 +2,7 @@
 
 # X Link Radar
 
-A Chrome extension (Brave and Edge too) that watches X search and opens fresh invite links the moment they're posted.
+A browser extension for Chrome, Brave and Edge (and Firefox, as an experiment) that watches X search and opens fresh invite links the moment they're posted.
 
 I made it because the good ones, like Claude Pro guest passes, are gone within seconds, and refreshing X by hand gets old fast. It runs entirely in your browser with your own X session: no server, no API key, no tracking.
 
@@ -23,6 +23,15 @@ It isn't on the Chrome Web Store, so you add it by hand. It takes about two minu
 **"Manifest file is missing"?** You picked the wrong folder. Select the one named `extension`.
 
 **Browser says it may be unsafe?** Browsers say that about anything installed outside their store, because they haven't checked it. All the code is in this repo if you want to look first.
+
+### Firefox and Zen (experimental)
+
+It works there too, but Firefox only accepts it as a temporary add-on: it's removed every time you close the browser, and you have to load it again.
+
+1. Download and unzip the ZIP as above.
+2. In the `extension` folder, delete `manifest.json`, then rename `manifest.firefox.json` to `manifest.json`.
+3. Type `about:debugging#/runtime/this-firefox` in the address bar and press Enter.
+4. Click **Load Temporary Add-on** and pick that `manifest.json`.
 
 ## Use it
 
@@ -61,4 +70,4 @@ npm run check   # syntax
 npm test        # unit tests, with a mocked browser
 ```
 
-No dependencies and no build step. The icons are drawn in [docs/icon](docs/icon). Needs Chrome 120 or newer. Licensed under [MIT](LICENSE).
+No dependencies and no build step. The icons are drawn in [docs/icon](docs/icon). Needs Chrome 120 or newer, or Firefox 128 or newer. Firefox has its own `manifest.firefox.json`: when you change one manifest, change the other. Licensed under [MIT](LICENSE).
