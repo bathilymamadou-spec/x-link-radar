@@ -1,0 +1,63 @@
+# X Link Radar
+
+A Chrome extension (Brave and Edge too) that watches X search and opens fresh invite links the moment they're posted.
+
+I made it because the good ones, like Claude Pro guest passes, are gone within seconds, and refreshing X by hand gets old fast. It runs entirely in your browser with your own X session: no server, no API key, no tracking.
+
+<p align="center"><img src="docs/popup.png" width="340" alt="The X Link Radar popup, watching for Claude passes with one link found"></p>
+
+## Install
+
+It isn't on the Chrome Web Store, so you add it by hand. It takes about two minutes, on a computer (not a phone).
+
+1. **[Download the ZIP](https://github.com/bathilymamadou-spec/x-link-radar/archive/refs/heads/main.zip)** and unzip it (on Windows: right-click > **Extract All**). Keep the folder somewhere permanent, like Documents: if you move or delete it, the extension stops working.
+2. Type `chrome://extensions` in the address bar and press Enter (`brave://extensions` on Brave, `edge://extensions` on Edge).
+3. Turn on **Developer mode** and leave it on.
+4. Click **Load unpacked**. Open the unzipped folder until you see the one named `extension`, and select it.
+5. Click the puzzle icon next to the address bar and pin **X Link Radar**.
+
+![The extensions page with Developer mode on and the Load unpacked button](docs/install.png)
+
+**"Manifest file is missing"?** You picked the wrong folder. Select the one named `extension`.
+
+**Browser says it may be unsafe?** Browsers say that about anything installed outside their store, because they haven't checked it. All the code is in this repo if you want to look first.
+
+## Use it
+
+1. Sign in to X in the same browser.
+2. Click the X Link Radar icon, pick a preset and click **Start Watching**.
+3. Leave the X tab it opens alone and do something else. When a link shows up, it opens in a new tab with a sound and a notification. Claiming it is up to you.
+
+You'll see this in the corner of the X tab while it's working:
+
+<p align="center"><img src="docs/watching.png" width="400" alt="The status bar on X: watching, one link found"></p>
+
+**It skips links I can see on the page.** Only posts from the last 2 minutes count, because older links are usually taken. You can change that in **Advanced settings**.
+
+**X says it needs a break.** X limits how often you can search. The extension slows down before that happens, waits if it does, then carries on by itself.
+
+**No sound or notification?** Try **Test alert** in **Advanced settings**, and check that Do Not Disturb is off.
+
+To update, download the ZIP again, replace the files in the same folder, and click the reload arrow on the extension's card.
+
+## What it can look for
+
+- **Claude Pass** (`claude.ai/referral/`): 7-day Claude Pro trials shared by subscribers. Only for people who have never had a paid Claude plan or trial, and Claude asks for a card.
+- **TestFlight** (`testflight.apple.com/join/`): public iOS and macOS betas, which close when they fill up.
+- **Anything else**: paste the start of the link, without the code at the end. `example.com/invite/` and `example.com/redeem?code=` both work. Short links like `bit.ly` don't, since you can't tell where they lead.
+
+## Staying safe
+
+Anyone can post a link on X, so the extension only opens links on the exact site you chose, never lookalikes or short links it can't read. It opens 2 tabs a minute at most, and no more than one per account every 10 minutes, so a spammer can't flood you.
+
+It can only see X, not your other tabs. Your settings and the last 50 links stay on your computer.
+
+## For developers
+
+```bash
+npm run check   # syntax
+npm test        # unit tests, with a mocked browser
+npm run icons   # rebuild the icons (needs Python 3)
+```
+
+No dependencies and no build step. Needs Chrome 120 or newer. Licensed under [MIT](LICENSE).
