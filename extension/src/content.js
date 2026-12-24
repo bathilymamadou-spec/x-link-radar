@@ -28,6 +28,7 @@
   let adaptiveIntervalSec = null;
   let lastPillClickAt = 0;
   let lastClaimAttemptAt = 0;
+  let lastStateRefreshAt = 0;
   let lastErrorReportAt = 0;
   let lastUrl = location.href;
   let toastTimer = null;
@@ -236,6 +237,7 @@
   }
 
   async function refreshStateFromBackground() {
+    lastStateRefreshAt = Date.now();
     const state = await safeSendMessage({
       type: "GET_STATE",
     });
@@ -1092,6 +1094,16 @@
           lastUrl = location.href;
           refreshStateFromBackground();
           signalMainHookReady();
+        }
+
+        if (!isActiveOnThisPage() && isOnSearchPage()) {
+          // Firefox/Zen suspend the background event page; if the first
+          // GET_STATE after a reload is lost, this tab would stay inactive
+          // (no countdown, no reload) until the popup wakes the background.
+          // Retry until the background answers and this tab is active again.
+          if (Date.now() - lastStateRefreshAt >= 5000) {
+            refreshStateFromBackground();
+          }
         }
 
         if (isActiveOnThisPage()) {
