@@ -1,0 +1,12 @@
+{
+  "name": "x-link-radar",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Watches X search and opens fresh invite and referral links as soon as they're posted.",
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test tests/*.test.cjs",
+    "check": "node --check extension/src/background.js && node --check extension/src/content.js && node --check extension/src/main-hook.js && node --check extension/src/offscreen.js && node --check extension/src/popup.js && node --check extension/src/lib/matcher.js && node --check extension/src/lib/graphql-parser.js",
+    "icons": "python3 scripts/generate_icons.py"
+  }
+}

@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>X Link Radar</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <main class="app">
+      <header class="header">
+        <div class="brand">
+          <img src="../icons/icon48.png" alt="" class="logo" width="28" height="28" />
+          <h1>X Link Radar</h1>
+        </div>
+        <span id="statusBadge" class="badge idle">Paused</span>
+      </header>
+
+      <section class="primary-actions">
+        <button id="toggleBtn" class="btn btn-primary" type="button">
+          Start Watching
+        </button>
+        <button
+          id="openSearchBtn"
+          class="btn btn-secondary"
+          type="button"
+          title="Open or focus X Search (Latest)"
+        >
+          Open X <span aria-hidden="true">↗</span>
+        </button>
+      </section>
+
+      <div id="rateLimitBanner" class="rate-banner hidden">
+        <span id="rateLimitText">X limit reached — resuming</span>
+        <button id="retryNowBtn" class="retry-btn" type="button">Retry now</button>
+      </div>
+
+      <section class="card">
+        <label class="field-label" for="targetPrefix">Match links starting with</label>
+        <input
+          id="targetPrefix"
+          class="text-input"
+          type="text"
+          placeholder="claude.ai/referral/"
+          spellcheck="false"
+          autocomplete="off"
+        />
+        <p class="hint">Only the start of the link, without the code at the end.</p>
+        <div id="presetRow" class="preset-row"></div>
+      </section>
+
+      <section class="card core-toggles">
+        <label class="toggle-row" for="autoOpen">
+          <span>Open new links automatically</span>
+          <input id="autoOpen" type="checkbox" />
+        </label>
+        <label class="toggle-row" for="soundEnabled">
+          <span>Play a sound</span>
+          <input id="soundEnabled" type="checkbox" />
+        </label>
+        <label class="toggle-row" for="notificationsEnabled">
+          <span>Desktop notification</span>
+          <input id="notificationsEnabled" type="checkbox" />
+        </label>
+      </section>
+
+      <details class="card advanced">
+        <summary>Advanced settings</summary>
+        <div class="advanced-body">
+          <div class="field-grid">
+            <label class="num-field" for="intervalSec">
+              <span>Refresh every (s)</span>
+              <input id="intervalSec" type="number" min="20" max="120" step="1" />
+            </label>
+            <label class="num-field" for="maxAgeSec">
+              <span>Max post age (s)</span>
+              <input id="maxAgeSec" type="number" min="0" max="3600" step="10" />
+            </label>
+          </div>
+          <p class="hint">Older posts are ignored, since their link is usually taken. Use 0 for any age.</p>
+
+          <div class="toggles">
+            <label class="toggle-row" for="pauseAfterAutoOpen">
+              <span>Pause after the first link opens</span>
+              <input id="pauseAfterAutoOpen" type="checkbox" />
+            </label>
+            <label class="toggle-row" for="ignoreQuoted">
+              <span>Ignore quoted posts</span>
+              <input id="ignoreQuoted" type="checkbox" />
+            </label>
+          </div>
+
+          <div class="utility-row">
+            <button id="testAlertBtn" class="btn btn-ghost" type="button">
+              Test alert
+            </button>
+            <button id="clearSeenBtn" class="btn btn-ghost" type="button">
+              Forget seen links (<span id="seenCount">0</span>)
+            </button>
+          </div>
+        </div>
+      </details>
+
+      <section class="card">
+        <div class="card-header">
+          <span class="section-title">Links found (<span id="hitsCount">0</span>)</span>
+          <button id="clearHistoryBtn" class="link-btn" type="button">Clear</button>
+        </div>
+        <div id="historyList" class="history-list">
+          <p class="empty">Nothing yet.</p>
+        </div>
+      </section>
+
+      <div id="feedback" class="feedback" role="status" aria-live="polite"></div>
+    </main>
+
+    <script src="lib/matcher.js"></script>
+    <script src="popup.js"></script>
+  </body>
+</html>
