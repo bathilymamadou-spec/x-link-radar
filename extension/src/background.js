@@ -5,6 +5,7 @@ if (typeof importScripts === "function" && !globalThis.XLinkRadarLib) {
 }
 
 const Lib = globalThis.XLinkRadarLib;
+const IS_FIREFOX = chrome.runtime.getURL("").startsWith("moz-extension:");
 const WATCHDOG_ALARM = "watchdog";
 const OFFSCREEN_URL = chrome.runtime.getURL("src/offscreen.html");
 const MAX_HISTORY = 50;
@@ -272,7 +273,6 @@ async function ensureOffscreenDocument() {
   return creatingOffscreenPromise;
 }
 
-
 // Firefox/Zen have no offscreen API, but their background page can play
 // audio directly. Same three-note chime as src/offscreen.js.
 let localAudioCtx = null;
@@ -380,10 +380,14 @@ async function showMatchNotification(item, isTest = false) {
       title,
       message,
       priority: 2,
-      requireInteraction: false,
-      buttons: item.tweetUrl
-        ? [{ title: "Open link" }, { title: "View post" }]
-        : [{ title: "Open link" }],
+      // Firefox refuses the whole notification if it has buttons.
+      ...(IS_FIREFOX
+        ? {}
+        : {
+            buttons: item.tweetUrl
+              ? [{ title: "Open link" }, { title: "View post" }]
+              : [{ title: "Open link" }],
+          }),
     });
     return true;
   } catch {

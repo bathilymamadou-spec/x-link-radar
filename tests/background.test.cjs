@@ -13,7 +13,7 @@ const EXT_ID = "test-ext-id";
 const EXT_ORIGIN = `chrome-extension://${EXT_ID}/`;
 const WATCHED_URL = "https://x.com/search?q=https%3A%2F%2Fclaude.ai%2Freferral%2F&src=typed_query&f=live";
 
-function createHarness(initialLocal = {}, initialSession = {}, initialTabs = []) {
+function createHarness(initialLocal = {}, initialSession = {}, initialTabs = [], { firefox = false } = {}) {
   const localStore = structuredClone(initialLocal);
   const sessionStore = structuredClone(initialSession);
   const tabs = initialTabs.map((t) => ({ ...t }));
@@ -58,7 +58,7 @@ function createHarness(initialLocal = {}, initialSession = {}, initialTabs = [])
   const chrome = {
     runtime: {
       id: EXT_ID,
-      getURL: (p) => EXT_ORIGIN + (p || ""),
+      getURL: (p) => (firefox ? `moz-extension://${EXT_ID}/` : EXT_ORIGIN) + (p || ""),
       getContexts: async () => [{ contextType: "OFFSCREEN_DOCUMENT" }],
       sendMessage: async () => ({ ok: true }),
       onInstalled: { addListener: (fn) => installedListeners.push(fn) },
@@ -102,6 +102,9 @@ function createHarness(initialLocal = {}, initialSession = {}, initialTabs = [])
     },
     notifications: {
       async create(id, opts) {
+        if (firefox && ("buttons" in opts || "requireInteraction" in opts)) {
+          throw new Error("Unsupported by Firefox");
+        }
         notifications.push({ id, opts });
         return id;
       },
@@ -177,6 +180,7 @@ function createHarness(initialLocal = {}, initialSession = {}, initialTabs = [])
     advanceMs: (ms) => { clock += ms; },
     now: () => clock,
     triggerAlarm: () => alarmListener && alarmListener({ name: "watchdog" }),
+    clickNotif: (id) => Promise.all(notifClickListeners.map((fn) => fn(id))),
     clickNotifButton: (id, idx) => Promise.all(notifBtnListeners.map((fn) => fn(id, idx))),
     install: async (reason = "install") => {
       installedListeners.forEach((fn) => fn({ reason }));
@@ -421,6 +425,31 @@ describe("background security and lifecycle hardening", () => {
     await h.clickNotifButton(h.notifications[0].id, 0);
     h.localStore.settings.autoOpen = true;
     assert.equal((await post(h, "SamePost01", "other")).reason, "duplicate");
+  });
+
+  it("sends Firefox a notification it accepts, and opens the link when clicked", async () => {
+    const h = createHarness(
+      { settings: { ...ON, autoOpen: false, notificationsEnabled: true } },
+      { watchedTabId: 1 },
+      [{ id: 1, url: WATCHED_URL }],
+      { firefox: true }
+    );
+    await post(h, "Firefox01", "friend");
+    assert.equal(h.notifications.length, 1);
+    await h.clickNotif(h.notifications[0].id);
+    assert.equal(h.createdTabs.at(-1).url, "https://claude.ai/referral/Firefox01");
+  });
+
+  it("keeps the Firefox manifest in step with the Chrome one", () => {
+    const read = (name) => JSON.parse(fs.readFileSync(path.join(EXT_ROOT, name), "utf8"));
+    const chromium = read("manifest.json");
+    const firefox = read("manifest.firefox.json");
+    delete chromium.minimum_chrome_version;
+    delete firefox.browser_specific_settings;
+    delete chromium.background;
+    delete firefox.background;
+    chromium.permissions = chromium.permissions.filter((p) => p !== "offscreen");
+    assert.deepEqual(firefox, chromium);
   });
 
   it("does not treat posts without a known author as one account", async () => {
