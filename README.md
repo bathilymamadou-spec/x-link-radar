@@ -10,9 +10,9 @@ I made it because the good ones, like Claude Pro guest passes, are gone within s
 
 ## Install
 
-It isn't on the Chrome Web Store, so you add it by hand. It takes about two minutes, on a computer (not a phone).
+It isn't on the Chrome Web Store, so you add it by hand. It takes about two minute on a computer.
 
-1. **[Download the ZIP](https://github.com/bathilymamadou-spec/x-link-radar/archive/refs/heads/main.zip)** and unzip it (on Windows: right-click > **Extract All**). Keep the folder somewhere permanent, like Documents: if you move or delete it, the extension stops working.
+1. **[Download the ZIP](https://github.com/bathilymamadou-spec/x-link-radar/archive/refs/heads/main.zip)** and unzip it. Keep the folder somewhere permanent, because if you move or delete it the extension stops working.
 2. Type `chrome://extensions` in the address bar and press Enter (`brave://extensions` on Brave, `edge://extensions` on Edge).
 3. Turn on **Developer mode** and leave it on.
 4. Click **Load unpacked**. Open the unzipped folder until you see the one named `extension`, and select it.
