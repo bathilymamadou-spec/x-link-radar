@@ -255,6 +255,10 @@ input[type="radio"] {
   padding: 4px 16px 0;
 }
 
+.status-copy {
+  min-width: 0;
+}
+
 .status h2 {
   font-size: 1.25rem;
   line-height: 1.625rem;
@@ -265,9 +269,10 @@ input[type="radio"] {
 .status p {
   color: var(--ink-2);
   font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 
-:is([data-state="lost"], [data-state="blocked"]) .status h2 {
+:is([data-state="lost"], [data-state="blocked"], [data-state="auth"]) .status h2 {
   color: var(--bad);
 }
 
@@ -279,24 +284,38 @@ input[type="radio"] {
   padding: 8px 8px 0 16px;
 }
 
+.notice p {
+  flex: 1;
+  min-width: 0;
+  color: var(--ink-2);
+  font-size: 0.75rem;
+  line-height: 1rem;
+}
+
 /* First run */
 
 .picker {
+  max-height: 224px;
   margin: 12px 16px 16px;
   border-bottom: 1px solid var(--line);
+  overflow-y: auto;
+  scrollbar-width: thin;
 }
 
 .picker label {
   display: grid;
   grid-template-columns: 24px 1fr auto;
   align-items: center;
+  gap: 8px;
   min-height: 40px;
+  padding-right: 4px;
   border-top: 1px solid var(--line);
 }
 
-.picker span {
+.picker .subtitle {
   color: var(--ink-2);
   font-size: 0.75rem;
+  white-space: nowrap;
 }
 
 .first-start {
@@ -313,6 +332,10 @@ input[type="radio"] {
   color: var(--ink-2);
   font-size: 0.75rem;
   line-height: 1rem;
+}
+
+.first-start .first-tip {
+  margin-top: 4px;
 }
 
 /* The address, and the missing end of it */
@@ -441,12 +464,51 @@ input[type="radio"] {
   flex: 1;
 }
 
-[data-state="first"] :is(#presetBtn, #openSearchBtn) {
+[data-state="first"] :is(#presetBtn, #openSearchBtn),
+[data-state="blocked"] #openSearchBtn {
   display: none;
 }
 
 .address.invalid {
   border-color: var(--bad);
+}
+
+.filter-chip {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 22px;
+  margin: 4px 10px 0 16px;
+  color: var(--ink-2);
+  font-size: 0.75rem;
+  line-height: 1rem;
+}
+
+.filter-chip-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  unicode-bidi: isolate;
+}
+
+.filter-chip .quiet {
+  min-height: 24px;
+  padding: 0 6px;
+  color: var(--ink);
+  font-size: 0.75rem;
+}
+
+.filter-chip .icon {
+  width: 24px;
+  height: 24px;
+  color: var(--ink-2);
+}
+
+.filter-chip .icon svg {
+  width: 13px;
+  height: 13px;
 }
 
 .hint-text {
@@ -468,6 +530,33 @@ input[type="radio"] {
 .suggestion p {
   margin-bottom: 8px;
   overflow-wrap: anywhere;
+}
+
+.save-radar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 16px 0;
+}
+
+.save-radar input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--control);
+  border-radius: 6px;
+  background: var(--bg);
+}
+
+.save-radar .error {
+  flex-basis: 100%;
+  padding: 0;
+}
+
+.save-radar .error:not(:empty) {
+  padding-top: 2px;
 }
 
 .error {
@@ -492,17 +581,34 @@ input[type="radio"] {
   top: calc(100% + 4px);
   left: -1px;
   right: -1px;
+  max-height: 280px;
   padding: 4px 0;
   border: 1px solid var(--control);
   border-radius: 8px;
   background: var(--menu);
   box-shadow: 0 4px 14px rgb(0 0 0 / 0.16);
   font-size: 0.8125rem;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.menu-sep {
+  margin: 4px 0;
+  border-top: 1px solid var(--line);
+}
+
+.menu-label {
+  padding: 4px 11px 2px;
+  color: var(--ink-2);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
 }
 
 .menu button {
   display: grid;
-  grid-template-columns: 24px 1fr auto;
+  grid-template-columns: 24px minmax(0, 1fr) auto;
   align-items: center;
   width: 100%;
   min-height: 34px;
@@ -531,13 +637,27 @@ input[type="radio"] {
   stroke-linejoin: round;
 }
 
-.menu [aria-checked="false"] svg {
+.menu [aria-checked="false"] svg,
+.menu [role="menuitem"] svg {
   visibility: hidden;
 }
 
+.menu .name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  unicode-bidi: isolate;
+}
+
 .menu .hint {
+  max-width: 112px;
+  margin-left: 8px;
+  overflow: hidden;
   color: var(--ink-2);
   font-size: 0.75rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  unicode-bidi: isolate;
 }
 
 /* Links found */
@@ -569,9 +689,9 @@ input[type="radio"] {
 .row {
   position: relative;
   display: flex;
-  align-items: center;
-  min-height: 52px;
-  padding: 0 8px 0 16px;
+  flex-direction: column;
+  justify-content: center;
+  padding: 6px 8px 6px 16px;
 }
 
 .row + .row::before {
@@ -581,6 +701,12 @@ input[type="radio"] {
   left: 16px;
   right: 16px;
   border-top: 1px solid var(--line);
+}
+
+.row-top {
+  display: flex;
+  align-items: center;
+  min-height: 40px;
 }
 
 .link {
@@ -601,6 +727,7 @@ input[type="radio"] {
   text-decoration: none;
   text-overflow: ellipsis;
   white-space: nowrap;
+  unicode-bidi: isolate;
 }
 
 .code:hover {
@@ -621,9 +748,11 @@ input[type="radio"] {
   line-height: 1.125rem;
 }
 
-.link p {
+.meta {
   display: flex;
-  gap: 10px;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
   color: var(--ink-2);
   font-size: 0.75rem;
   line-height: 1rem;
@@ -631,19 +760,44 @@ input[type="radio"] {
   white-space: nowrap;
 }
 
+.site {
+  flex: none;
+  color: var(--ink);
+  unicode-bidi: isolate;
+}
+
 .author {
   overflow: hidden;
   text-overflow: ellipsis;
+  unicode-bidi: isolate;
+}
+
+.src {
+  flex: none;
+  color: var(--ink-2);
+  unicode-bidi: isolate;
 }
 
 .age {
   flex: none;
 }
 
+.snippet {
+  margin-top: 2px;
+  padding-right: 8px;
+  overflow: hidden;
+  color: var(--ink-2);
+  font-size: 0.75rem;
+  line-height: 1rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  unicode-bidi: isolate;
+}
+
 .done,
 .open {
   flex: none;
-  padding: 0 8px;
+  padding: 0 6px;
   line-height: 2rem;
 }
 
@@ -663,11 +817,22 @@ input[type="radio"] {
   background: var(--field);
 }
 
+.row .icon {
+  width: 30px;
+  height: 32px;
+}
+
 a.quiet.post {
   display: inline-grid;
+  flex: none;
   place-items: center;
+  padding: 0 6px;
   color: var(--ink);
   text-decoration: none;
+}
+
+a.quiet.post.ghost {
+  visibility: hidden;
 }
 
 .row.new .done,
@@ -714,7 +879,27 @@ a.quiet.post {
 /* Settings */
 
 .settings {
+  max-height: 520px;
   padding: 0 16px 12px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.settings-heading {
+  padding: 12px 0 4px;
+  border-top: 1px solid var(--line);
+  color: var(--ink-2);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.settings-note {
+  padding: 4px 0 12px;
+  color: var(--ink-2);
+  font-size: 0.75rem;
+  line-height: 1rem;
 }
 
 .setting {
@@ -725,12 +910,25 @@ a.quiet.post {
   border-top: 1px solid var(--line);
 }
 
-.setting:first-child {
+.setting:first-child,
+.settings-heading + .setting {
   border-top: 0;
 }
 
 .setting > :first-child {
   flex: 1;
+  min-width: 0;
+}
+
+.setting-stack {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  padding: 8px 0 12px;
+}
+
+.setting-stack .error {
+  padding: 0;
 }
 
 .setting small {
@@ -738,6 +936,15 @@ a.quiet.post {
   color: var(--ink-2);
   font-size: 0.75rem;
   line-height: 1rem;
+}
+
+.setting input[type="text"] {
+  width: 100%;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--control);
+  border-radius: 6px;
+  background: var(--bg);
 }
 
 .setting input[type="number"] {
@@ -764,26 +971,161 @@ a.quiet.post {
   font-weight: 400;
 }
 
+.saved-radars {
+  padding-bottom: 4px;
+}
+
+.radar-row:first-child {
+  border-top: 0;
+}
+
+.radar-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.radar-name {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  unicode-bidi: isolate;
+}
+
+.radar-detail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  unicode-bidi: isolate;
+}
+
+.radar-use {
+  flex: none;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* QR dialog */
+
+.qr-dialog {
+  width: 18.5rem;
+  max-width: calc(100vw - 24px);
+  margin: auto;
+  padding: 12px 16px 16px;
+  border: 1px solid var(--control);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--ink);
+  box-shadow: 0 10px 28px rgb(0 0 0 / 0.28);
+}
+
+.qr-dialog::backdrop {
+  background: rgb(0 0 0 / 0.45);
+}
+
+.qr-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.qr-head h2 {
+  font-size: 0.9375rem;
+  line-height: 1.25rem;
+  font-weight: 600;
+}
+
+.qr-mount {
+  display: grid;
+  place-items: center;
+  min-height: 168px;
+  margin: 10px 0;
+}
+
+.qr-code {
+  display: block;
+  width: 168px;
+  height: 168px;
+  border-radius: 4px;
+  background: #ffffff;
+}
+
+.qr-fallback {
+  padding: 16px 12px;
+  border-radius: 6px;
+  background: var(--field);
+  color: var(--ink-2);
+  text-align: center;
+}
+
+.qr-warning {
+  margin-bottom: 8px;
+  color: var(--bad);
+  font-size: 0.75rem;
+  line-height: 1rem;
+}
+
+.qr-url {
+  max-height: 3.4em;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--field);
+  color: var(--ink);
+  font-size: 0.75rem;
+  line-height: 1rem;
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  unicode-bidi: isolate;
+}
+
+.qr-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 10px;
+}
+
 /* Messages */
 
 .feedback {
   position: fixed;
   z-index: 3;
   inset: auto 0 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   min-height: 45px;
-  padding: 13px 16px;
+  padding: 8px 12px 8px 16px;
   border-top: 1px solid transparent;
   background: var(--message);
   color: var(--message-ink);
 }
 
+.feedback-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.feedback-undo {
+  flex: none;
+  color: var(--message-ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.feedback-undo:hover {
+  background: color-mix(in srgb, var(--message-ink) 14%, transparent);
+}
+
 /* The last settings are at the very bottom: push them up, don't cover them. */
-#settingsView:not([hidden]) ~ .feedback:not(:empty) {
+#settingsView:not([hidden]) ~ .feedback:not(:has(.feedback-text:empty)) {
   position: sticky;
 }
 
 /* Kept in the page when empty, so screen readers announce the next message. */
-.feedback:empty {
+.feedback:has(.feedback-text:empty) {
   min-height: 0;
   padding: 0;
   border: 0;
@@ -793,7 +1135,8 @@ a.quiet.post {
 @media (forced-colors: active) {
   .mark,
   .fill.found-now,
-  .row.new .code {
+  .row.new .code,
+  .qr-code {
     forced-color-adjust: none;
   }
 }
