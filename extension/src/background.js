@@ -803,7 +803,15 @@ async function processCandidate(candidate, { batchSize = 1, xSender = null } = {
     if (!match) {
       return { hit: false, reason: "invalid_url" };
     }
-    const matchedPrefix = match.matchedPrefix || store.settings.targetPrefix;
+    const spec = Lib.parseTargetSpec(store.settings.targetPrefix, targetOpts);
+    const rawCandidatePrefix =
+      typeof candidate.matchedPrefix === "string"
+        ? Lib.normalizeTargetPrefix(candidate.matchedPrefix)
+        : "";
+    const matchedPrefix =
+      rawCandidatePrefix && spec && spec.prefixes.includes(rawCandidatePrefix)
+        ? rawCandidatePrefix
+        : match.matchedPrefix || store.settings.targetPrefix;
 
     // A link that was only notified (a cap was reached, or a spam post carried it
     // first) may still be opened when a better post shows up.
@@ -1002,6 +1010,7 @@ async function handleCandidate(msg, sender) {
         publishedAt: msg.publishedAt,
         isQuoted: Boolean(msg.isQuoted),
         allowAutoOpen: msg.allowAutoOpen !== false,
+        matchedPrefix: typeof msg.matchedPrefix === "string" ? msg.matchedPrefix : "",
         snippet: msg.snippet || "",
         rawText: msg.rawText || "",
       },
@@ -1208,8 +1217,12 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (!store.settings.enabled) return;
 
   const now = Date.now();
+  const access = await getAccessFlags();
   const xActive =
-    store.settings.sources.x && store.watchedTabId != null && !store.authRequired;
+    store.settings.sources.x &&
+    access.hasXAccess &&
+    store.watchedTabId != null &&
+    !store.authRequired;
   const bskyActive = store.settings.sources.bluesky;
 
   if (xActive) {
@@ -1298,6 +1311,22 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   }).catch(() => {});
 });
 
+const LOGIN_PATH_RE = /^\/(?:i\/flow\/login|login|account\/access)(?:\/|$)/;
+
+function isXLoginRedirectUrl(urlStr) {
+  if (typeof urlStr !== "string" || !urlStr) return false;
+  try {
+    const parsed = new URL(urlStr);
+    if (parsed.protocol !== "https:") return false;
+    if (parsed.username || parsed.password || parsed.port) return false;
+    const host = parsed.hostname.toLowerCase();
+    if (host !== "x.com" && host !== "twitter.com") return false;
+    return LOGIN_PATH_RE.test(parsed.pathname);
+  } catch {
+    return false;
+  }
+}
+
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
   if (!changeInfo || typeof changeInfo.url !== "string") return;
   enqueueMutation(async () => {
@@ -1310,9 +1339,14 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
         getTargetOpts(store.settings)
       )
     ) {
-      store.watchedTabId = null;
-      store.authRequired = false;
-      await chrome.storage.session.set({ watchedTabId: null, authRequired: false });
+      if (isXLoginRedirectUrl(changeInfo.url)) {
+        store.authRequired = true;
+        await chrome.storage.session.set({ authRequired: true });
+      } else {
+        store.watchedTabId = null;
+        store.authRequired = false;
+        await chrome.storage.session.set({ watchedTabId: null, authRequired: false });
+      }
       const access = await getAccessFlags();
       await updateBadge(store, access);
       await broadcastState(store, access);
@@ -1501,6 +1535,11 @@ if (
           chrome.storage.session.set({ sourceState: store.sourceState }),
         ]);
         await syncWatchdogAlarm(store.settings.enabled);
+      } else if (xRemoved && !access.hasXAccess) {
+        const bskyRunnable = store.settings.sources.bluesky && access.hasBlueskyAccess;
+        if (!bskyRunnable) {
+          await syncWatchdogAlarm(false);
+        }
       }
       await updateBadge(store, access);
       await broadcastState(store, access);
@@ -1811,6 +1850,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           }
 
           if (nextEnabled) {
+            if (!fromExtPage && !store.settings.sources.x) {
+              return { _triggerBskyPoll: false, payload: { ok: false, reason: "unauthorized" } };
+            }
             store.lastAutoPausedToken = "";
             store.authRequired = false;
 
@@ -1819,14 +1861,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             }
 
             if (fromExtPage) {
-              if (!store.settings.sources.x && store.settings.sources.bluesky) {
-                const access = await getAccessFlags();
-                if (!access.hasBlueskyAccess) {
-                  return {
-                    _triggerBskyPoll: false,
-                    payload: { ok: false, reason: "permission_required" },
-                  };
-                }
+              const access = await getAccessFlags();
+              const canStartBlueskyWithoutX =
+                store.settings.sources.bluesky &&
+                access.hasBlueskyAccess &&
+                (!store.settings.sources.x || !access.hasXAccess);
+              if (canStartBlueskyWithoutX) {
                 store.settings.enabled = true;
                 store.started = true;
                 store.watchedTabId = null;
@@ -1848,6 +1888,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                 return {
                   _triggerBskyPoll: true,
                   payload: buildPublicState(store, null, access),
+                };
+              }
+              if (!store.settings.sources.x && store.settings.sources.bluesky) {
+                return {
+                  _triggerBskyPoll: false,
+                  payload: { ok: false, reason: "permission_required" },
                 };
               }
 
@@ -1982,11 +2028,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       case "REPORT_AUTH_REQUIRED": {
         return enqueueMutation(async () => {
           const store = await loadStore();
-          if (
-            !senderTabId ||
-            senderTabId !== store.watchedTabId ||
-            !isAllowedXTab(sender, store.settings)
-          ) {
+          const tabUrl = sender.tab && typeof sender.tab.url === "string" ? sender.tab.url : "";
+          const allowedUrl =
+            isAllowedXTab(sender, store.settings) || isXLoginRedirectUrl(tabUrl);
+          if (!senderTabId || senderTabId !== store.watchedTabId || !allowedUrl) {
             return { ok: false, reason: "unauthorized" };
           }
           store.authRequired = true;

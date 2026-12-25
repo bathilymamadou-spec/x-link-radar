@@ -1594,4 +1594,142 @@ describe("v1.2 Bluesky polling, notifications race, and seenCodes eviction", () 
     );
     assert.equal(good.ok, true);
   });
+
+  it("handles Wave 2C verifier fixes: alias matchedPrefix, login redirect auth, X-off/no-X-access toggle, and revoked-X alarm stop", async () => {
+    // 1. Preserves validated alias matchedPrefix even when candidate url is already canonicalized, rejects spoofed prefix.
+    const lumaSearch =
+      "https://x.com/search?q=(https%3A%2F%2Flu.ma%2F%20OR%20https%3A%2F%2Fluma.com%2F)&src=typed_query&f=live";
+    const aliasH = createHarness(
+      {
+        settings: {
+          enabled: true,
+          targetPrefix: "lu.ma/",
+          aliasPrefixes: ["luma.com/"],
+          autoOpen: false,
+          maxAgeSec: 120,
+        },
+      },
+      { watchedTabId: 1 },
+      [{ id: 1, url: lumaSearch }]
+    );
+    const lumaSender = { id: EXT_ID, tab: { id: 1, url: lumaSearch } };
+    const keptAlias = await aliasH.sendMessage(
+      {
+        type: "CANDIDATE_FOUND",
+        url: "https://lu.ma/ev9999",
+        matchedPrefix: "luma.com/",
+        tweetUrl: "https://x.com/host/status/1",
+        publishedAt: aliasH.now(),
+      },
+      lumaSender
+    );
+    assert.equal(keptAlias.ok, true);
+    assert.equal(keptAlias.item.matchedPrefix, "luma.com/");
+
+    const spoofAlias = await aliasH.sendMessage(
+      {
+        type: "CANDIDATE_FOUND",
+        url: "https://lu.ma/ev8888",
+        matchedPrefix: "evil.example/",
+        tweetUrl: "https://x.com/host/status/2",
+        publishedAt: aliasH.now(),
+      },
+      lumaSender
+    );
+    assert.equal(spoofAlias.ok, true);
+    assert.equal(spoofAlias.item.matchedPrefix, "lu.ma/");
+
+    // 2. REPORT_AUTH_REQUIRED accepts login-path redirects for watchedTabId; tabs.onUpdated preserves watchedTabId on login redirect.
+    const authH = createHarness(
+      { settings: { enabled: true, targetPrefix: "claude.ai/referral/" } },
+      { watchedTabId: 1 },
+      [{ id: 1, url: WATCHED_URL }]
+    );
+    await authH.updateTab(1, { url: "https://x.com/i/flow/login" });
+    assert.equal(authH.sessionStore.watchedTabId, 1);
+    assert.equal(authH.sessionStore.authRequired, true);
+    const loginRes = await authH.sendMessage(
+      { type: "REPORT_AUTH_REQUIRED" },
+      { id: EXT_ID, tab: { id: 1, url: "https://x.com/i/flow/login?next=/search" } }
+    );
+    assert.equal(loginRes.authRequired, true);
+    assert.equal(
+      (
+        await authH.sendMessage(
+          { type: "REPORT_AUTH_REQUIRED" },
+          { id: EXT_ID, tab: { id: 1, url: "https://x.com/home" } }
+        )
+      ).reason,
+      "unauthorized"
+    );
+    assert.equal(
+      (
+        await authH.sendMessage(
+          { type: "REPORT_AUTH_REQUIRED" },
+          { id: EXT_ID, tab: { id: 99, url: "https://x.com/login" } }
+        )
+      ).reason,
+      "unauthorized"
+    );
+
+    // 3. TOGGLE_ENABLED(true) with x:true, bluesky:true, hasXAccess:false, hasBlueskyAccess:true starts Bluesky cleanly.
+    const dualDegraded = createHarness(
+      {
+        settings: {
+          enabled: false,
+          targetPrefix: "claude.ai/referral/",
+          sources: { x: true, bluesky: true },
+        },
+      },
+      {},
+      [],
+      { grantedOrigins: [BSKY_ORIGIN] }
+    );
+    const started = await dualDegraded.sendMessage(
+      { type: "TOGGLE_ENABLED", enabled: true },
+      dualDegraded.popupSender
+    );
+    assert.equal(started.settings.enabled, true);
+    assert.equal(dualDegraded.createdTabs.length, 0);
+    assert.equal(dualDegraded.toolbar.badge, "!");
+    assert.match(dualDegraded.toolbar.title, /watching Bluesky \(X access needed\)/i);
+
+    // 4. X tab cannot toggle enabled ON when sources.x is false.
+    const bskyOnlyXTab = createHarness(
+      {
+        settings: {
+          enabled: false,
+          targetPrefix: "claude.ai/referral/",
+          sources: { x: false, bluesky: true },
+        },
+      },
+      { watchedTabId: 1 },
+      [{ id: 1, url: WATCHED_URL }],
+      { grantedOrigins: [...X_ORIGINS, BSKY_ORIGIN] }
+    );
+    assert.equal(
+      (await bskyOnlyXTab.sendMessage({ type: "TOGGLE_ENABLED", enabled: true }, bskyOnlyXTab.watchedSender)).reason,
+      "unauthorized"
+    );
+
+    // 5. Revoking X (without Bluesky runnable) stops alarm, and alarms.onAlarm never reloads/clears watchedTabId without X access.
+    const revokedX = createHarness(
+      {
+        settings: {
+          enabled: true,
+          targetPrefix: "claude.ai/referral/",
+          sources: { x: true, bluesky: false },
+        },
+      },
+      { watchedTabId: 1, lastHeartbeatAt: 0, nextReloadAt: 0 },
+      [{ id: 1, url: WATCHED_URL }]
+    );
+    revokedX.alarmState.active = true;
+    await revokedX.revokeOrigins(["https://twitter.com/*"]);
+    assert.equal(revokedX.alarmState.active, false);
+    assert.equal(revokedX.localStore.settings.enabled, true);
+    await revokedX.triggerAlarm();
+    assert.deepEqual(revokedX.reloadedTabs, []);
+    assert.equal(revokedX.sessionStore.watchedTabId, 1);
+  });
 });
