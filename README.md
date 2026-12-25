@@ -2,6 +2,8 @@
 
 # X Link Radar
 
+[Lire en français](README.fr.md)
+
 A browser extension that watches X for Claude passes, TestFlight betas, Luma events and invite links. When someone posts one, it tells you or opens it right away.
 
 I made it because the good ones, like Claude Pro guest passes, vanish in seconds, and refreshing X by hand gets old fast. It runs entirely in your browser, doesn't need an API key and doesn't track you. It's in English and French, and follows your browser's language.
@@ -10,15 +12,7 @@ I made it because the good ones, like Claude Pro guest passes, vanish in seconds
 
 ## Install
 
-It isn't in the browser stores yet, so you have to add it by hand. That takes about two minutes on a computer.
-
-### Chrome, Brave and Edge (120+)
-
-1. **[Download x-link-radar-chrome.zip](https://github.com/bathilymamadou-spec/x-link-radar/releases/latest/download/x-link-radar-chrome.zip)** and unzip it into a folder you'll keep, because the extension stops working if you move or delete it.
-2. Open `chrome://extensions` and turn on **Developer mode**.
-3. Click **Load unpacked** and select the unzipped folder. If Chrome says the manifest file is missing, pick the folder that has `manifest.json` directly inside.
-
-![The extensions page with Developer mode on and the Load unpacked button](docs/install.png)
+It isn't in the browser stores, but you can get it from here on a computer. Firefox and Zen install it in one click, while Chrome, Brave and Edge take about two minutes.
 
 ### Firefox and Zen (140+)
 
@@ -27,6 +21,14 @@ It isn't in the browser stores yet, so you have to add it by hand. That takes ab
 3. If the popup asks for access to X, click **Allow access**.
 
 Mozilla signs the file, so it stays installed when you close the browser. If you loaded an older version from `about:debugging`, remove that one first.
+
+### Chrome, Brave and Edge (120+)
+
+1. **[Download x-link-radar-chrome.zip](https://github.com/bathilymamadou-spec/x-link-radar/releases/latest/download/x-link-radar-chrome.zip)** and unzip it into a folder you'll keep, because the extension stops working if you move or delete it.
+2. Open `chrome://extensions` and turn on **Developer mode**.
+3. Click **Load unpacked** and select the unzipped folder. If Chrome says the manifest file is missing, pick the folder that has `manifest.json` directly inside.
+
+![The extensions page with Developer mode on and the Load unpacked button](docs/install.png)
 
 ### Updating
 
@@ -83,13 +85,13 @@ Your settings and the links it finds stay on your computer. X sees the searches,
 
 ## For developers
 
-It's plain JavaScript with no dependencies or build step. To run it from source on Chrome, load the `extension` folder.
+It's plain JavaScript with no dependencies or build step. To run it from source on Chrome, load the `extension` folder. On Firefox, run `npm run pack` and load `dist/x-link-radar-firefox.zip` from `about:debugging`.
 
 ```bash
 npm run check       # syntax
 npm test            # unit tests
 npm run pack:check  # checks the manifests and languages
-npm run pack        # builds the two ZIPs in dist/
+npm run pack        # builds the Chrome and Firefox ZIPs in dist/
 ```
 
 Chrome uses `manifest.json` and Firefox uses `manifest.firefox.json`, so change both together. The texts are in `extension/_locales`. To add a language, copy the `en` folder, name it after the language code (`es`, for example) and translate each `message`.
