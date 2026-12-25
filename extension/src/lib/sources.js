@@ -49,8 +49,9 @@
 
   const LANG_OP_RE = /^lang:([a-z]{2,3}(?:-[a-z]{2})?)$/i;
   const ANY_LANG_OP_RE = /^-?lang:/i;
+  // from: is X-only (matches popup.js X_ONLY_OP_RE and matcher.js HANDLE_RE).
   const STRIPPED_OP_RE =
-    /^-?(?:filter|min_faves|min_retweets|min_replies|to|domain|since|until|since_time|until_time|since_id|max_id|within_time|url|site|geocode|near|within):/i;
+    /^-?(?:from|filter|min_faves|min_retweets|min_replies|to|domain|since|until|since_time|until_time|since_id|max_id|within_time|url|site|geocode|near|within):/i;
 
   const NUMERIC_RE = /^\d+(?:\.\d+)?$/;
   const INTEGER_RE = /^\d+$/;
@@ -850,7 +851,13 @@
       maxBytes = DEFAULT_MAX_BYTES,
     } = params && typeof params === "object" ? params : {};
 
-    const url = buildBlueskySearchUrl(targetPrefix, queryFilter, opts);
+    const searchOpts =
+      opts && typeof opts === "object"
+        ? lib !== undefined
+          ? { ...opts, lib }
+          : opts
+        : { lib };
+    const url = buildBlueskySearchUrl(targetPrefix, queryFilter, searchOpts);
     if (!url) {
       return { ok: false, status: 0, error: "invalid_query" };
     }

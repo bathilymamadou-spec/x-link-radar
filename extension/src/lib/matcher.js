@@ -1556,7 +1556,7 @@
         const withProto = /^https?:\/\//i.test(candidate)
           ? candidate
           : `https://${candidate}`;
-        const parsed = matchTargetUrl(withProto, targetPrefix, opts);
+        const parsed = matchTargetUrlDetailed(withProto, targetPrefix, opts);
         if (!parsed || seen.has(parsed.key)) continue;
         seen.add(parsed.key);
         results.push(parsed);

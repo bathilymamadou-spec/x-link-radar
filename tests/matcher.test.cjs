@@ -187,16 +187,19 @@ describe("extractTargetUrlsFromText", () => {
         token: "Yf0pTAqtQw",
         key: "claude.ai/referral/Yf0pTAqtQw",
         url: "https://claude.ai/referral/Yf0pTAqtQw",
+        matchedPrefix: "claude.ai/referral/",
       },
       {
         token: "MiXeDcAsE1",
         key: "claude.ai/referral/MiXeDcAsE1",
         url: "https://claude.ai/referral/MiXeDcAsE1",
+        matchedPrefix: "claude.ai/referral/",
       },
       {
         token: "UpPeRcAsE2",
         key: "claude.ai/referral/UpPeRcAsE2",
         url: "https://claude.ai/referral/UpPeRcAsE2",
+        matchedPrefix: "claude.ai/referral/",
       },
     ]);
 
@@ -210,6 +213,7 @@ describe("extractTargetUrlsFromText", () => {
           token: "Fast99",
           key: "example.com/redeem?campaign=x&code=Fast99",
           url: "https://example.com/redeem?campaign=x&code=Fast99",
+          matchedPrefix: "example.com/redeem?campaign=x&code=",
         },
       ]
     );
@@ -769,6 +773,7 @@ describe("v1.2 flexible URL matching and security hardening", () => {
           token: tok120,
           key: `docs.google.com/forms/d/e/${tok120}`,
           url: `https://docs.google.com/forms/d/e/${tok120}/viewform?sig=abc9`,
+          matchedPrefix: "docs.google.com/forms/d/e/",
         },
       ]
     );
@@ -783,6 +788,7 @@ describe("v1.2 flexible URL matching and security hardening", () => {
           token: "openai/whisper",
           key: "github.com/openai/whisper",
           url: "https://github.com/openai/whisper",
+          matchedPrefix: "github.com/",
         },
       ]
     );
@@ -814,8 +820,21 @@ describe("v1.2 flexible URL matching and security hardening", () => {
         aliasPrefixes: ["luma.com/"],
       }),
       [
-        { token: "sf1", key: "lu.ma/sf1", url: "https://lu.ma/sf1" },
-        { token: "ny2", key: "lu.ma/ny2", url: "https://lu.ma/ny2" },
+        { token: "sf1", key: "lu.ma/sf1", url: "https://lu.ma/sf1", matchedPrefix: "lu.ma/" },
+        { token: "ny2", key: "lu.ma/ny2", url: "https://lu.ma/ny2", matchedPrefix: "luma.com/" },
+      ]
+    );
+    assert.deepEqual(
+      Lib.extractTargetUrlsFromText("Check https://luma.com/ev9999", "lu.ma/", {
+        aliasPrefixes: ["luma.com/"],
+      }),
+      [
+        {
+          token: "ev9999",
+          key: "lu.ma/ev9999",
+          url: "https://lu.ma/ev9999",
+          matchedPrefix: "luma.com/",
+        },
       ]
     );
   });
@@ -1083,10 +1102,24 @@ describe("v1.2 snippets, text filter, isSafeHttpsUrl, and 13-locale helpers", ()
       Lib.matchesTextFilter({ author: "host", text: "Fresh air in Paris" }, "ai"),
       false
     );
-    // Empty author fails positive from:.
+    // Empty author or non-exact handle (including dotted Bluesky handle) fails positive X from:.
     assert.equal(
       Lib.matchesTextFilter({ author: "", text: "AI meetup" }, "from:host"),
       false
+    );
+    assert.equal(
+      Lib.matchesTextFilter({ author: "host2", text: "AI meetup" }, "from:host"),
+      false
+    );
+    assert.equal(
+      Lib.matchesTextFilter({ author: "host.bsky.social", text: "AI meetup" }, "from:host"),
+      false
+    );
+    // Dotted Bluesky handles are rejected by validateQueryFilter, so matchesTextFilter safely passes through.
+    assert.equal(Lib.validateQueryFilter("from:alice.bsky.social").ok, false);
+    assert.equal(
+      Lib.matchesTextFilter({ author: "bob.bsky.social", text: "AI meetup" }, "from:alice.bsky.social"),
+      true
     );
     // Exclusions override includes/OR.
     assert.equal(

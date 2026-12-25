@@ -229,21 +229,24 @@ describe("sanitizePostUrl", () => {
 });
 
 describe("buildBlueskySearchUrl", () => {
-  it("sets sort=latest, limit=25, never cursor, and builds q from prefix + clean terms", () => {
-    const raw = Sources.buildBlueskySearchUrl("claude.ai/referral/", "-spam from:alice.bsky.social");
+  it("sets sort=latest, limit=25, never cursor, and strips X-only from: while keeping clean terms", () => {
+    const raw = Sources.buildBlueskySearchUrl("claude.ai/referral/", "-spam from:alice");
     const parsed = new URL(raw);
     assert.equal(parsed.origin, "https://api.bsky.app");
     assert.equal(parsed.pathname, "/xrpc/app.bsky.feed.searchPosts");
     assert.equal(parsed.searchParams.get("sort"), "latest");
     assert.equal(parsed.searchParams.get("limit"), "25");
     assert.equal(parsed.searchParams.has("cursor"), false);
-    assert.equal(parsed.searchParams.get("q"), '"claude.ai/referral/" -spam from:alice.bsky.social');
+    assert.equal(parsed.searchParams.get("q"), '"claude.ai/referral/" -spam');
   });
 
   it("extracts lang:xx into dedicated param and strips X-only and blocked operators", () => {
     const filter = [
       "lang:en",
       "lang:fr",
+      "from:alice",
+      "-from:bob",
+      "from:alice.bsky.social",
       "filter:links",
       "-filter:replies",
       "min_faves:10",
@@ -578,6 +581,49 @@ describe("extractBlueskyCandidates", () => {
     const res = Sources.extractBlueskyCandidates({ posts }, "claude.ai/referral/", {}, stubLib);
     assert.equal(res.length, 25);
   });
+
+  it("preserves alias matchedPrefix with real matcher.js while canonicalizing key and url", () => {
+    const savedGlobal = globalThis.XLinkRadarLib;
+    const realLib = require("../extension/src/lib/matcher.js");
+    try {
+      const plainPost = makePost({
+        rkey: "3kluma1",
+        record: {
+          text: "Event at https://luma.com/ev9999",
+          createdAt: "2026-12-25T00:14:00.000Z",
+        },
+      });
+      const facetPost = makePost({
+        rkey: "3kluma2",
+        record: {
+          text: "Join here",
+          createdAt: "2026-12-25T00:14:00.000Z",
+          facets: [
+            {
+              features: [
+                { $type: "app.bsky.richtext.facet#link", uri: "https://luma.com/ev9999" },
+              ],
+            },
+          ],
+        },
+      });
+      const res = Sources.extractBlueskyCandidates(
+        { posts: [plainPost, facetPost] },
+        "lu.ma/",
+        { aliasPrefixes: ["luma.com/"] },
+        realLib
+      );
+      assert.equal(res.length, 2);
+      for (const item of res) {
+        assert.equal(item.key, "lu.ma/ev9999");
+        assert.equal(item.url, "https://lu.ma/ev9999");
+        assert.equal(item.matchedPrefix, "luma.com/");
+      }
+    } finally {
+      if (savedGlobal === undefined) delete globalThis.XLinkRadarLib;
+      else globalThis.XLinkRadarLib = savedGlobal;
+    }
+  });
 });
 
 describe("fetchBlueskyFeed", () => {
@@ -731,6 +777,40 @@ describe("fetchBlueskyFeed", () => {
       }),
     });
     assert.deepEqual(tooLargeText, { ok: false, status: 200, error: "too_large" });
+  });
+
+  it("forwards top-level params.lib to buildBlueskySearchUrl when global XLinkRadarLib is absent", async () => {
+    const savedGlobal = globalThis.XLinkRadarLib;
+    delete globalThis.XLinkRadarLib;
+    let parseCalls = 0;
+    let seenUrl = "";
+    const customLib = {
+      ...stubLib,
+      parseTargetPrefix(raw) {
+        parseCalls++;
+        assert.equal(raw, "https://www.lu.ma/sf");
+        return { prefix: "lu.ma/sf/" };
+      },
+    };
+    try {
+      const res = await Sources.fetchBlueskyFeed({
+        targetPrefix: "https://www.lu.ma/sf",
+        lib: customLib,
+        fetchImpl: async (url) => {
+          seenUrl = url;
+          return makeStreamResponse(['{"posts":[]}'], {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        },
+      });
+      assert.equal(res.ok, true);
+      assert.equal(parseCalls, 1);
+      assert.equal(new URL(seenUrl).searchParams.get("q"), '"lu.ma/sf/"');
+    } finally {
+      if (savedGlobal === undefined) delete globalThis.XLinkRadarLib;
+      else globalThis.XLinkRadarLib = savedGlobal;
+    }
   });
 
   it("aborts and returns timeout when fetch exceeds timeoutMs", async () => {
