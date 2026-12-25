@@ -13,31 +13,13 @@ const EXT_ORIGIN = `chrome-extension://${EXT_ID}/`;
 const WATCHED_URL =
   "https://x.com/search?q=https%3A%2F%2Fclaude.ai%2Freferral%2F&src=typed_query&f=live";
 const X_ORIGINS = ["https://x.com/*", "https://twitter.com/*"];
-const BSKY_ORIGIN = "https://api.bsky.app/*";
+const EXPECTED_CSP =
+  "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'";
 
 function matchUrlPattern(pattern, url) {
   if (!url || typeof url !== "string") return false;
   const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*");
   return new RegExp(`^${escaped}$`).test(url);
-}
-
-function makeMockResponse(body, { status = 200, headers = {}, url = "https://api.bsky.app/xrpc/app.bsky.feed.searchPosts" } = {}) {
-  const normalizedHeaders = new Map();
-  for (const [k, v] of Object.entries(headers)) {
-    normalizedHeaders.set(k.toLowerCase(), String(v));
-  }
-  const textBody = typeof body === "string" ? body : JSON.stringify(body);
-  return {
-    ok: status >= 200 && status < 300,
-    status,
-    url,
-    headers: {
-      get: (name) => normalizedHeaders.get(String(name).toLowerCase()) ?? null,
-    },
-    async text() {
-      return textBody;
-    },
-  };
 }
 
 function createHarness(
@@ -51,7 +33,6 @@ function createHarness(
     permissionsContainsThrows = false,
     hasOffscreen = true,
     reloadThrows = false,
-    fetchImpl = async () => makeMockResponse({ posts: [] }, { headers: { "Content-Type": "application/json" } }),
     audioCtxFactory = null,
   } = {}
 ) {
@@ -273,12 +254,9 @@ function createHarness(
     URLSearchParams,
     TextEncoder,
     TextDecoder,
-    AbortController,
     Uint8Array,
     console,
     crypto: globalThis.crypto,
-    fetch: (...args) => context.fetchImpl(...args),
-    fetchImpl,
     setTimeout,
     clearTimeout,
     Promise,
@@ -307,7 +285,7 @@ function createHarness(
   vm.createContext(context);
   if (firefox) {
     // Firefox MV3 loads background.scripts in manifest order (no importScripts in event page).
-    for (const rel of ["lib/matcher.js", "lib/sources.js", "lib/chime.js"]) {
+    for (const rel of ["lib/matcher.js", "lib/chime.js"]) {
       const abs = path.join(EXT_ROOT, "src", rel);
       vm.runInContext(fs.readFileSync(abs, "utf8"), context, { filename: abs });
     }
@@ -343,9 +321,6 @@ function createHarness(
     importedScripts,
     getSessionGetNullCalls: () => sessionGetNullCalls,
     context,
-    setFetch: (fn) => {
-      context.fetchImpl = fn;
-    },
     sendMessage,
     advanceMs: (ms) => {
       clock += ms;
@@ -396,54 +371,6 @@ function createHarness(
   };
 }
 
-function makeBlueskyPost({
-  did = "did:plc:abcdefghijklmnopqrstuvwx",
-  handle = "alice.bsky.social",
-  rkey = "3ktestpost1234",
-  text = "Fresh invite!",
-  url = "https://claude.ai/referral/BskyCode1",
-  indexedAt = "2026-12-24T17:59:30.000Z",
-  createdAt = "2026-12-24T17:59:25.000Z",
-  isQuoted = false,
-  langs = [],
-} = {}) {
-  const facetText = url ? `${text} ${url}` : text;
-  const record = {
-    text: facetText,
-    createdAt,
-    ...(Array.isArray(langs) && langs.length ? { langs } : {}),
-  };
-  if (url && !isQuoted) {
-    record.facets = [
-      {
-        index: { byteStart: text.length + 1, byteEnd: facetText.length },
-        features: [{ $type: "app.bsky.richtext.facet#link", uri: url }],
-      },
-    ];
-  } else if (url && isQuoted) {
-    record.text = text;
-    record.embed = {
-      record: {
-        value: {
-          text: url,
-          facets: [
-            {
-              index: { byteStart: 0, byteEnd: url.length },
-              features: [{ $type: "app.bsky.richtext.facet#link", uri: url }],
-            },
-          ],
-        },
-      },
-    };
-  }
-  return {
-    uri: `at://${did}/app.bsky.feed.post/${rkey}`,
-    author: { did, handle },
-    indexedAt,
-    record,
-  };
-}
-
 const ON = { enabled: true, targetPrefix: "claude.ai/referral/", maxAgeSec: 120 };
 const watching = (settings = ON, opts = {}) =>
   createHarness({ settings }, { watchedTabId: 1 }, [{ id: 1, url: WATCHED_URL }], opts);
@@ -461,14 +388,19 @@ const post = (h, token, author, extra = {}) =>
   );
 
 describe("background security and lifecycle hardening", () => {
-  it("imports matcher and sources without chime in Chrome SW, defaults to Claude Pass, and restricts storage access", async () => {
+  it("imports matcher only in Chrome SW, defaults to Claude Pass, exposes X-only state, and restricts storage access", async () => {
     const h = createHarness();
-    assert.deepEqual(h.importedScripts, ["lib/matcher.js", "lib/sources.js"]);
+    assert.deepEqual(h.importedScripts, ["lib/matcher.js"]);
     assert.equal(h.accessLevels.local, "TRUSTED_CONTEXTS");
     assert.equal(h.accessLevels.session, "TRUSTED_CONTEXTS");
+
     const state = await h.sendMessage({ type: "GET_STATE" }, h.popupSender);
     assert.equal(state.settings.targetPrefix, "claude.ai/referral/");
+    assert.equal("sources" in state.settings, false);
+    assert.equal("sourceState" in state, false);
     assert.equal("savedRadars" in state.settings, false);
+    assert.deepEqual({ ...state.filtersByPrefix }, {});
+    assert.equal(state.hasXAccess, true);
     assert.equal(await h.sendMessage({ type: "SAVE_RADAR", name: "X", targetPrefix: "lu.ma/" }, h.popupSender), null);
     assert.equal(await h.sendMessage({ type: "DELETE_RADAR", id: "r1" }, h.popupSender), null);
   });
@@ -727,22 +659,23 @@ describe("background security and lifecycle hardening", () => {
     );
   });
 
-  it("keeps the Firefox manifest in step with the Chrome one (incl. CSP connect-src, optional_host_permissions, homepage_url, data_collection_permissions)", () => {
+  it("keeps strict X-only manifest parity between Chrome and Firefox (no optional_host_permissions, no connect-src, no sources.js)", () => {
     const read = (name) => JSON.parse(fs.readFileSync(path.join(EXT_ROOT, name), "utf8"));
     const chromium = read("manifest.json");
     const firefox = read("manifest.firefox.json");
     const pack = require("../scripts/pack.cjs");
 
-    assert.match(chromium.content_security_policy.extension_pages, /connect-src https:\/\/api\.bsky\.app;/);
+    assert.equal(chromium.content_security_policy.extension_pages, EXPECTED_CSP);
+    assert.equal(chromium.content_security_policy.extension_pages.includes("connect-src"), false);
     assert.equal(firefox.content_security_policy.extension_pages, chromium.content_security_policy.extension_pages);
+    assert.equal(chromium.optional_host_permissions, undefined);
+    assert.equal(firefox.optional_host_permissions, undefined);
     assert.deepEqual(firefox.background.scripts, [
       "src/lib/matcher.js",
-      "src/lib/sources.js",
       "src/lib/chime.js",
       "src/background.js",
     ]);
-    assert.deepEqual(firefox.optional_host_permissions, chromium.optional_host_permissions);
-    assert.deepEqual(firefox.optional_host_permissions, ["https://api.bsky.app/*"]);
+    assert.equal(firefox.background.scripts.includes("src/lib/sources.js"), false);
     assert.equal(firefox.homepage_url, chromium.homepage_url);
     assert.ok(chromium.homepage_url && chromium.homepage_url.startsWith("https://"));
     assert.deepEqual(firefox.browser_specific_settings.gecko.data_collection_permissions, {
@@ -826,11 +759,12 @@ describe("background security and lifecycle hardening", () => {
     assert.deepEqual(h.reloadedTabs, [1]);
   });
 
-  it("pauses when the watched tab is closed (X-only)", async () => {
+  it("pauses when the watched tab is closed", async () => {
     const h = watching();
     await h.closeTab(1);
     assert.equal(h.localStore.settings.enabled, false);
     assert.equal(h.sessionStore.watchedTabId, null);
+    assert.equal(h.alarmState.active, false);
   });
 
   it("shows its state in the toolbar", async () => {
@@ -913,7 +847,7 @@ describe("background security and lifecycle hardening", () => {
 });
 
 describe("v1.2 permissions, auth, badge, and legacy data resilience", () => {
-  it("handles permissions.contains fallback when missing (fail-closed for optional Bluesky) and fails closed when it throws", async () => {
+  it("handles permissions.contains fallback when missing and fails closed when it throws", async () => {
     const minimal = createHarness(
       { settings: { enabled: true, targetPrefix: "claude.ai/referral/" } },
       { watchedTabId: 1 },
@@ -922,7 +856,6 @@ describe("v1.2 permissions, auth, badge, and legacy data resilience", () => {
     );
     const minState = await minimal.sendMessage({ type: "GET_STATE" }, minimal.popupSender);
     assert.equal(minState.hasXAccess, true);
-    assert.equal(minState.hasBlueskyAccess, false);
 
     const broken = createHarness(
       { settings: { enabled: true, targetPrefix: "claude.ai/referral/" } },
@@ -932,10 +865,12 @@ describe("v1.2 permissions, auth, badge, and legacy data resilience", () => {
     );
     const brokenState = await broken.sendMessage({ type: "GET_STATE" }, broken.popupSender);
     assert.equal(brokenState.hasXAccess, false);
-    assert.equal(brokenState.hasBlueskyAccess, false);
     const openRes = await broken.sendMessage({ type: "OPEN_OR_FOCUS_SEARCH", enable: true }, broken.popupSender);
     assert.equal(openRes.ok, false);
     assert.equal(openRes.reason, "no_access");
+    const toggleRes = await broken.sendMessage({ type: "TOGGLE_ENABLED", enabled: true }, broken.popupSender);
+    assert.equal(toggleRes.ok, false);
+    assert.equal(toggleRes.reason, "no_access");
   });
 
   it("checks ALL X origins (not just x.com) and guards OPEN_OR_FOCUS_SEARCH without access", async () => {
@@ -956,17 +891,33 @@ describe("v1.2 permissions, auth, badge, and legacy data resilience", () => {
     assert.match(partial.toolbar.title, /X access needed/i);
   });
 
-  it("does NOT reload X tab when api.bsky.app is granted and catches reload errors", async () => {
-    const h = createHarness(
-      { settings: { enabled: true, targetPrefix: "claude.ai/referral/", sources: { x: true, bluesky: false } } },
-      { watchedTabId: 1 },
-      [{ id: 1, url: WATCHED_URL }]
-    );
-    await h.grantOrigins([BSKY_ORIGIN]);
+  it("handles X-only permissions.onAdded and permissions.onRemoved cleanly", async () => {
+    // Unrelated origin grant/revoke is ignored and never reloads the X tab.
+    const h = watching();
+    h.alarmState.active = true;
+    await h.grantOrigins(["https://example.com/*"]);
     assert.deepEqual(h.reloadedTabs, []);
-    const state = await h.sendMessage({ type: "GET_STATE" }, h.popupSender);
-    assert.equal(state.hasBlueskyAccess, true);
+    await h.revokeOrigins(["https://example.com/*"]);
+    assert.equal(h.alarmState.active, true);
 
+    // Revoking an X origin stops the alarm, shows "!" badge, keeps enabled/watchedTabId, and alarms do not reload.
+    await h.revokeOrigins(["https://twitter.com/*"]);
+    assert.equal(h.alarmState.active, false);
+    assert.equal(h.localStore.settings.enabled, true);
+    assert.equal(h.sessionStore.watchedTabId, 1);
+    assert.equal(h.toolbar.badge, "!");
+    assert.match(h.toolbar.title, /X access needed/i);
+    await h.triggerAlarm();
+    assert.deepEqual(h.reloadedTabs, []);
+    assert.equal(h.sessionStore.watchedTabId, 1);
+
+    // Re-granting the missing X origin revives the alarm, reloads the tab, and clears the "!" badge.
+    await h.grantOrigins(["https://twitter.com/*"]);
+    assert.equal(h.alarmState.active, true);
+    assert.deepEqual(h.reloadedTabs, [1]);
+    assert.equal(h.toolbar.badge, "");
+
+    // Reload errors during permissions.onAdded are caught gracefully.
     const flaky = createHarness(
       { settings: { enabled: true, targetPrefix: "claude.ai/referral/" } },
       { watchedTabId: 1 },
@@ -978,42 +929,14 @@ describe("v1.2 permissions, auth, badge, and legacy data resilience", () => {
     assert.equal(flaky.toolbar.badge, "");
   });
 
-  it("handles permissions.onRemoved for X and Bluesky independently", async () => {
-    const xOnly = createHarness(
-      { settings: { enabled: true, targetPrefix: "claude.ai/referral/", sources: { x: true, bluesky: false } } },
-      { watchedTabId: 1 },
-      [{ id: 1, url: WATCHED_URL }]
-    );
-    await xOnly.revokeOrigins(["https://twitter.com/*"]);
-    assert.equal(xOnly.toolbar.badge, "!");
-    assert.match(xOnly.toolbar.title, /X access needed/i);
-
-    const bskyOnly = createHarness(
-      { settings: { enabled: true, targetPrefix: "claude.ai/referral/", sources: { x: false, bluesky: true } } },
-      { sourceState: { bluesky: { etag: '"abc"', lastPollAt: 100, nextPollAt: 200 } } },
-      [],
-      { grantedOrigins: [BSKY_ORIGIN] }
-    );
-    await bskyOnly.revokeOrigins([BSKY_ORIGIN]);
-    assert.equal(bskyOnly.localStore.settings.sources.bluesky, false);
-    assert.equal(bskyOnly.localStore.settings.enabled, false);
-    assert.equal(bskyOnly.sessionStore.sourceState.bluesky.etag, "");
-    assert.equal(bskyOnly.alarmState.active, false);
-  });
-
-  it("handles REPORT_AUTH_REQUIRED, partial Bluesky degradation, and clears authRequired on retry/enable", async () => {
-    const h = createHarness(
-      { settings: { enabled: true, targetPrefix: "claude.ai/referral/", sources: { x: true, bluesky: true } } },
-      { watchedTabId: 1 },
-      [{ id: 1, url: WATCHED_URL }],
-      { grantedOrigins: [...X_ORIGINS, BSKY_ORIGIN] }
-    );
+  it("handles REPORT_AUTH_REQUIRED and clears authRequired on retry", async () => {
+    const h = watching();
 
     const tabState = await h.sendMessage({ type: "REPORT_AUTH_REQUIRED" }, h.watchedSender);
     assert.equal(tabState.authRequired, true);
     assert.equal(h.toolbar.badge, "!");
-    assert.match(h.toolbar.icon, /watching/); // Bluesky is still runnable
-    assert.match(h.toolbar.title, /Bluesky.*sign in to X/i);
+    assert.match(h.toolbar.icon, /paused/);
+    assert.match(h.toolbar.title, /sign in to X/i);
 
     const pub = await h.sendMessage({ type: "GET_STATE" }, h.popupSender);
     assert.equal(pub.authRequired, true);
@@ -1021,12 +944,26 @@ describe("v1.2 permissions, auth, badge, and legacy data resilience", () => {
     const retried = await h.sendMessage({ type: "RETRY_NOW" }, h.popupSender);
     assert.equal(retried.authRequired, false);
     assert.equal(h.reloadedTabs.includes(1), true);
+    assert.equal(h.toolbar.badge, "");
+    assert.match(h.toolbar.icon, /watching/);
   });
 
-  it("defensively filters corrupt history items on load", async () => {
+  it("defensively filters corrupt history, strips legacy sources, and normalizes corrupt filtersByPrefix on load", async () => {
+    const rawFilters = {
+      "not a prefix": "valid",
+      "claude.ai/referral/": "since:2025-01-01",
+      "partiful.com/e/": "   ",
+      "discord.gg/": 123,
+      "https://lu.ma/": "  Paris ,  SF  ",
+    };
+    for (let i = 1; i <= 11; i++) {
+      rawFilters[`site${i}.example/drop/`] = `kw${i}`;
+    }
+
     const h = createHarness(
       {
-        settings: { enabled: false, targetPrefix: "claude.ai/referral/" },
+        settings: { enabled: false, targetPrefix: "claude.ai/referral/", sources: { x: true } },
+        filtersByPrefix: rawFilters,
         history: [
           null,
           "bad",
@@ -1041,10 +978,19 @@ describe("v1.2 permissions, auth, badge, and legacy data resilience", () => {
     const state = await h.sendMessage({ type: "GET_STATE" }, h.popupSender);
     assert.equal(state.history.length, 1);
     assert.equal(state.history[0].token, "Valid123");
+    assert.equal("sources" in state.settings, false);
+
+    // 12 valid entries (lu.ma/ + site1..site11) -> keeps last 10 (site2..site11).
+    const keys = Object.keys(state.filtersByPrefix);
+    assert.equal(keys.length, 10);
+    assert.equal(keys[0], "site2.example/drop/");
+    assert.equal(keys[9], "site11.example/drop/");
+    assert.equal("lu.ma/" in state.filtersByPrefix, false);
+    assert.equal("not a prefix" in state.filtersByPrefix, false);
   });
 });
 
-describe("v1.2 settings validation, links, and prefix/alias switching", () => {
+describe("v1.2 settings validation, filtersByPrefix, links, and prefix/alias switching", () => {
   it("validates UPDATE_SETTINGS explicitly instead of silently falling back", async () => {
     const h = createHarness({ settings: { enabled: false, targetPrefix: "testflight.apple.com/join/" } });
     const badPrefix = await h.sendMessage(
@@ -1077,27 +1023,106 @@ describe("v1.2 settings validation, links, and prefix/alias switching", () => {
     assert.deepEqual(Array.from(good.settings.aliasPrefixes), ["luma.com/"]);
     assert.equal(good.settings.queryFilter, "Paris");
     assert.equal(good.settings.openInBackground, true);
+    assert.deepEqual({ ...good.filtersByPrefix }, { "lu.ma/": "Paris" });
     assert.match(good.defaultSearchUrl, /luma\.com/);
     assert.match(good.defaultSearchUrl, /Paris/);
   });
 
-  it("resets X/Bluesky state on active query change and refuses to hijack unrelated search tab", async () => {
+  it("remembers filtersByPrefix per prefix, preserves prior prefix on preset switch, clears only current, and LRU-prunes at 10", async () => {
+    const h = createHarness({ settings: { enabled: false, targetPrefix: "claude.ai/referral/" } });
+
+    // 1. Save non-empty filter for Claude Pass.
+    const s1 = await h.sendMessage(
+      { type: "UPDATE_SETTINGS", settings: { queryFilter: "AI, pro" } },
+      h.popupSender
+    );
+    assert.deepEqual({ ...s1.filtersByPrefix }, { "claude.ai/referral/": "AI OR pro" });
+    assert.deepEqual({ ...h.localStore.filtersByPrefix }, { "claude.ai/referral/": "AI OR pro" });
+
+    // 2. Switch preset to Luma Events with empty remembered filter -> MUST preserve Claude's saved filter.
+    const s2 = await h.sendMessage(
+      {
+        type: "UPDATE_SETTINGS",
+        settings: {
+          targetPrefix: "lu.ma/",
+          aliasPrefixes: ["luma.com/"],
+          queryFilter: "",
+          autoOpen: false,
+          maxAgeSec: 3600,
+        },
+      },
+      h.popupSender
+    );
+    assert.equal(s2.settings.targetPrefix, "lu.ma/");
+    assert.equal(s2.settings.queryFilter, "");
+    assert.deepEqual({ ...s2.filtersByPrefix }, { "claude.ai/referral/": "AI OR pro" });
+
+    // 3. Save a filter on Luma -> both prefixes are stored in recency order.
+    const s3 = await h.sendMessage(
+      { type: "UPDATE_SETTINGS", settings: { queryFilter: "Paris, SF" } },
+      h.popupSender
+    );
+    assert.deepEqual(Object.keys(s3.filtersByPrefix), ["claude.ai/referral/", "lu.ma/"]);
+    assert.equal(s3.filtersByPrefix["lu.ma/"], "Paris OR SF");
+
+    // 4. Clearing filter on Luma deletes ONLY Luma's entry; Claude's entry remains untouched.
+    const s4 = await h.sendMessage(
+      { type: "UPDATE_SETTINGS", settings: { queryFilter: "" } },
+      h.popupSender
+    );
+    assert.deepEqual({ ...s4.filtersByPrefix }, { "claude.ai/referral/": "AI OR pro" });
+
+    // 5. Fill up to 10 entries, refresh oldest (Claude), then add an 11th -> second-oldest is evicted, Claude survives.
+    for (let i = 1; i <= 9; i++) {
+      await h.sendMessage(
+        { type: "UPDATE_SETTINGS", settings: { targetPrefix: `drop${i}.example/go/`, queryFilter: `tag${i}` } },
+        h.popupSender
+      );
+    }
+    let state = await h.sendMessage({ type: "GET_STATE" }, h.popupSender);
+    assert.equal(Object.keys(state.filtersByPrefix).length, 10);
+    assert.equal(Object.keys(state.filtersByPrefix)[0], "claude.ai/referral/");
+
+    // Switch back to Claude with its remembered filter -> moves Claude to most-recent end.
+    await h.sendMessage(
+      {
+        type: "UPDATE_SETTINGS",
+        settings: { targetPrefix: "claude.ai/referral/", aliasPrefixes: [], queryFilter: "AI OR pro" },
+      },
+      h.popupSender
+    );
+    // Add 11th distinct prefix -> evicts drop1.example/go/ (now oldest), keeps Claude at the end.
+    const s11 = await h.sendMessage(
+      { type: "UPDATE_SETTINGS", settings: { targetPrefix: "drop10.example/go/", queryFilter: "tag10" } },
+      h.popupSender
+    );
+    const finalKeys = Object.keys(s11.filtersByPrefix);
+    assert.equal(finalKeys.length, 10);
+    assert.equal("drop1.example/go/" in s11.filtersByPrefix, false);
+    assert.equal(s11.filtersByPrefix["claude.ai/referral/"], "AI OR pro");
+    assert.equal(finalKeys[0], "drop2.example/go/");
+    assert.equal(finalKeys[8], "claude.ai/referral/");
+    assert.equal(finalKeys[9], "drop10.example/go/");
+
+    // buildPublicState via GET_STATE matches stored map.
+    state = await h.sendMessage({ type: "GET_STATE" }, h.popupSender);
+    assert.deepEqual({ ...state.filtersByPrefix }, { ...s11.filtersByPrefix });
+  });
+
+  it("resets X reload state on active query change and refuses to hijack unrelated search tab", async () => {
     const h = createHarness(
       {
         settings: {
           enabled: true,
           targetPrefix: "claude.ai/referral/",
           queryFilter: "",
-          sources: { x: true, bluesky: true },
         },
       },
       {
         watchedTabId: 1,
         nextReloadAt: Date.parse("2026-12-24T18:05:00Z"),
-        sourceState: { bluesky: { etag: '"old-etag"', lastPollAt: 1000, nextPollAt: 2000 } },
       },
-      [{ id: 1, url: WATCHED_URL }],
-      { grantedOrigins: [...X_ORIGINS, BSKY_ORIGIN] }
+      [{ id: 1, url: WATCHED_URL }]
     );
 
     const updated = await h.sendMessage(
@@ -1105,7 +1130,6 @@ describe("v1.2 settings validation, links, and prefix/alias switching", () => {
       h.popupSender
     );
     assert.equal(updated.nextReloadAt, 0);
-    assert.equal(h.sessionStore.sourceState.bluesky.etag, "");
     assert.equal(h.tabs[0].url.includes("lu.ma"), true);
     assert.equal(h.tabs[0].url.includes("luma.com"), true);
 
@@ -1181,6 +1205,113 @@ describe("v1.2 settings validation, links, and prefix/alias switching", () => {
     assert.equal(r2.reason, "duplicate");
   });
 
+  it("handles Google Forms /viewform and mixed-case custom paths end-to-end through CANDIDATE_FOUND", async () => {
+    // 1. Google Forms with 120-char token and /viewform canonical URL & dedup key.
+    const tok120 = "1FAIpQLSe" + "AbCdEf0123456789_-".repeat(6) + "XYZ";
+    assert.equal(tok120.length, 120);
+    const formsSearch =
+      "https://x.com/search?q=https%3A%2F%2Fdocs.google.com%2Fforms%2Fd%2Fe%2F&src=typed_query&f=live";
+    const formsH = createHarness(
+      {
+        settings: {
+          enabled: true,
+          targetPrefix: "docs.google.com/forms/d/e/",
+          aliasPrefixes: [],
+          autoOpen: false,
+          maxAgeSec: 120,
+        },
+      },
+      { watchedTabId: 1 },
+      [{ id: 1, url: formsSearch }]
+    );
+    const formsSender = { id: EXT_ID, tab: { id: 1, url: formsSearch } };
+    const formHit = await formsH.sendMessage(
+      {
+        type: "CANDIDATE_FOUND",
+        url: `https://docs.google.com/forms/d/e/${tok120}/viewform?usp=sf_link`,
+        tweetUrl: "https://x.com/org/status/555",
+        snippet: "Apply now",
+        publishedAt: formsH.now(),
+      },
+      formsSender
+    );
+    assert.equal(formHit.ok, true);
+    assert.equal(formHit.item.token, tok120);
+    assert.equal(formHit.item.key, `docs.google.com/forms/d/e/${tok120}`);
+    assert.equal(formHit.item.url, `https://docs.google.com/forms/d/e/${tok120}/viewform`);
+    assert.equal(formHit.item.matchedPrefix, "docs.google.com/forms/d/e/");
+
+    // Same form without /viewform deduplicates cleanly, and /edit is rejected.
+    const formDup = await formsH.sendMessage(
+      {
+        type: "CANDIDATE_FOUND",
+        url: `https://docs.google.com/forms/d/e/${tok120}`,
+        tweetUrl: "https://x.com/org/status/556",
+        publishedAt: formsH.now(),
+      },
+      formsSender
+    );
+    assert.equal(formDup.ok, false);
+    assert.equal(formDup.reason, "duplicate");
+
+    const formEdit = await formsH.sendMessage(
+      {
+        type: "CANDIDATE_FOUND",
+        url: `https://docs.google.com/forms/d/e/${tok120}/edit`,
+        tweetUrl: "https://x.com/org/status/557",
+        publishedAt: formsH.now(),
+      },
+      formsSender
+    );
+    assert.equal(formEdit.ok, false);
+    assert.equal(formEdit.reason, "invalid_url");
+
+    // 2. Mixed-case custom path preserves exact case and rejects wrong-case path.
+    const customSearch =
+      "https://x.com/search?q=https%3A%2F%2Fexample.com%2FInvite%2F&src=typed_query&f=live";
+    const customH = createHarness(
+      {
+        settings: {
+          enabled: true,
+          targetPrefix: "example.com/Invite/",
+          aliasPrefixes: [],
+          autoOpen: false,
+          maxAgeSec: 120,
+        },
+      },
+      { watchedTabId: 1 },
+      [{ id: 1, url: customSearch }]
+    );
+    const customSender = { id: EXT_ID, tab: { id: 1, url: customSearch } };
+
+    const wrongCase = await customH.sendMessage(
+      {
+        type: "CANDIDATE_FOUND",
+        url: "https://example.com/invite/AbC123",
+        tweetUrl: "https://x.com/host/status/700",
+        publishedAt: customH.now(),
+      },
+      customSender
+    );
+    assert.equal(wrongCase.ok, false);
+    assert.equal(wrongCase.reason, "invalid_url");
+
+    const exactCase = await customH.sendMessage(
+      {
+        type: "CANDIDATE_FOUND",
+        url: "https://example.com/Invite/AbC123",
+        tweetUrl: "https://x.com/host/status/701",
+        publishedAt: customH.now(),
+      },
+      customSender
+    );
+    assert.equal(exactCase.ok, true);
+    assert.equal(exactCase.item.token, "AbC123");
+    assert.equal(exactCase.item.key, "example.com/Invite/AbC123");
+    assert.equal(exactCase.item.url, "https://example.com/Invite/AbC123");
+    assert.equal(exactCase.item.matchedPrefix, "example.com/Invite/");
+  });
+
   it("handles OPEN_LINK validation, background open without window focus, and markOpened", async () => {
     const h = createHarness({
       settings: ON,
@@ -1217,243 +1348,7 @@ describe("v1.2 settings validation, links, and prefix/alias switching", () => {
   });
 });
 
-describe("v1.2 Bluesky polling, notifications race, and seenCodes eviction", () => {
-  it("supports tabless-only Bluesky lifecycle (permission gate, no X tab, alarm polling, closed X tab safe)", async () => {
-    const noPerm = createHarness(
-      { settings: { enabled: false, targetPrefix: "claude.ai/referral/", sources: { x: false, bluesky: true } } },
-      {},
-      [],
-      { grantedOrigins: [] }
-    );
-    const denied = await noPerm.sendMessage({ type: "TOGGLE_ENABLED", enabled: true }, noPerm.popupSender);
-    assert.equal(denied.ok, false);
-    assert.equal(denied.reason, "permission_required");
-    assert.equal(noPerm.createdTabs.length, 0);
-
-    let fetchCalls = 0;
-    const h = createHarness(
-      {
-        settings: {
-          enabled: false,
-          targetPrefix: "claude.ai/referral/",
-          queryFilter: "invite -spam",
-          intervalSec: 20,
-          autoOpen: true,
-          notificationsEnabled: true,
-          sources: { x: false, bluesky: true },
-        },
-      },
-      {},
-      [],
-      {
-        grantedOrigins: [BSKY_ORIGIN],
-        fetchImpl: async (url, opts) => {
-          fetchCalls += 1;
-          assert.equal(opts.credentials, "omit");
-          assert.equal(opts.redirect, "error");
-          assert.match(url, /^https:\/\/api\.bsky\.app\/xrpc\/app\.bsky\.feed\.searchPosts\?/);
-          return makeMockResponse(
-            {
-              posts: [
-                makeBlueskyPost({ rkey: "3kone", text: "Fresh invite", url: "https://claude.ai/referral/BskyWin1" }),
-                makeBlueskyPost({ rkey: "3ktwo", text: "Fresh invite spam", url: "https://claude.ai/referral/BskySpam1" }),
-              ],
-            },
-            { headers: { "Content-Type": "application/json", ETag: '"v1"' } }
-          );
-        },
-      }
-    );
-
-    const enabled = await h.sendMessage({ type: "TOGGLE_ENABLED", enabled: true }, h.popupSender);
-    assert.equal(enabled.settings.enabled, true);
-    assert.equal(enabled.started, true);
-    assert.equal(h.createdTabs.length, 0); // No X tab opened!
-    assert.equal(h.alarmState.active, true);
-    await h.flush(40);
-
-    assert.equal(fetchCalls, 1);
-    assert.equal(h.localStore.history.length, 1);
-    assert.equal(h.localStore.history[0].source, "bluesky");
-    assert.equal(h.localStore.history[0].token, "BskyWin1");
-    assert.equal(h.localStore.history[0].tweetUrl, "");
-    assert.match(h.localStore.history[0].postUrl, /^https:\/\/bsky\.app\/profile\/alice\.bsky\.social\/post\/3kone$/);
-    assert.equal(h.createdTabs.length, 1);
-    assert.equal(h.createdTabs[0].url, "https://claude.ai/referral/BskyWin1");
-    assert.match(h.notifications[0].opts.title, /· Bluesky$/);
-    assert.match(h.notifications[0].opts.message, /^https:\/\/claude\.ai\/referral\/BskyWin1\nFresh invite/);
-
-    // Clicking "View post" opens bsky.app post URL (not X fallback).
-    await h.clickNotifButton(h.notifications[0].id, 1);
-    assert.equal(
-      h.createdTabs.at(-1).url,
-      "https://bsky.app/profile/alice.bsky.social/post/3kone"
-    );
-
-    // Cadence enforced: alarm 10s later does not re-fetch; alarm 31s later sends If-None-Match.
-    h.advanceMs(10000);
-    await h.triggerAlarm();
-    assert.equal(fetchCalls, 1);
-
-    let sawEtag = "";
-    h.setFetch(async (_url, opts) => {
-      fetchCalls += 1;
-      sawEtag = opts.headers["If-None-Match"] || "";
-      return makeMockResponse("", { status: 304, headers: { ETag: '"v1"' } });
-    });
-    h.advanceMs(25000);
-    await h.triggerAlarm();
-    assert.equal(fetchCalls, 2);
-    assert.equal(sawEtag, '"v1"');
-
-    // Public state omits internal etag.
-    const pub = await h.sendMessage({ type: "GET_STATE" }, h.popupSender);
-    assert.equal("etag" in pub.sourceState.bluesky, false);
-    assert.equal(pub.sourceState.bluesky.consecutiveErrors, 0);
-  });
-
-  it("handles Bluesky 429/403 backoff, per-min autoOpen cap even with >5 hits, and author namespacing", async () => {
-    const h = createHarness(
-      {
-        settings: {
-          enabled: true,
-          targetPrefix: "claude.ai/referral/",
-          autoOpen: true,
-          sources: { x: false, bluesky: true },
-        },
-      },
-      {},
-      [],
-      {
-        grantedOrigins: [BSKY_ORIGIN],
-        fetchImpl: async () =>
-          makeMockResponse(
-            {
-              posts: Array.from({ length: 6 }, (_, i) =>
-                makeBlueskyPost({
-                  did: `did:plc:${String(i + 2).padStart(24, "a")}`,
-                  handle: `user${i}.bsky.social`,
-                  rkey: `3krkey${i}`,
-                  url: `https://claude.ai/referral/Burst${String(i).padStart(3, "0")}`,
-                })
-              ),
-            },
-            { headers: { "Content-Type": "application/json" } }
-          ),
-      }
-    );
-
-    await h.triggerAlarm();
-    assert.equal(h.localStore.history.length, 6);
-    // Global MAX_OPENS_PER_MIN (2) bounds opens instead of disabling autoOpen globally on >5 hits.
-    assert.equal(h.createdTabs.length, 2);
-
-    // Historical (>maxAgeSec) hits alongside a fresh hit do NOT disable autoOpen for the fresh hit.
-    const histH = createHarness(
-      {
-        settings: {
-          enabled: true,
-          targetPrefix: "claude.ai/referral/",
-          autoOpen: true,
-          maxAgeSec: 120,
-          sources: { x: false, bluesky: true },
-        },
-      },
-      {},
-      [],
-      {
-        grantedOrigins: [BSKY_ORIGIN],
-        fetchImpl: async () =>
-          makeMockResponse(
-            {
-              posts: [
-                ...Array.from({ length: 8 }, (_, i) =>
-                  makeBlueskyPost({
-                    did: `did:plc:${String(i + 2).padStart(24, "b")}`,
-                    handle: `old${i}.bsky.social`,
-                    rkey: `3kold${i}`,
-                    url: `https://claude.ai/referral/OldHit${String(i).padStart(3, "0")}`,
-                    indexedAt: "2026-12-24T17:00:00.000Z",
-                    createdAt: "2026-12-24T17:00:00.000Z",
-                  })
-                ),
-                makeBlueskyPost({
-                  did: "did:plc:cccccccccccccccccccccccc",
-                  handle: "fresh.bsky.social",
-                  rkey: "3kfresh1",
-                  url: "https://claude.ai/referral/FreshWin01",
-                }),
-              ],
-            },
-            { headers: { "Content-Type": "application/json" } }
-          ),
-      }
-    );
-    await histH.triggerAlarm();
-    assert.equal(histH.localStore.history.length, 1);
-    assert.equal(histH.localStore.history[0].token, "FreshWin01");
-    assert.equal(histH.createdTabs.length, 1);
-    assert.equal(histH.createdTabs[0].url, "https://claude.ai/referral/FreshWin01");
-
-    // 403 triggers 300s backoff when no Retry-After header is supplied.
-    h.setFetch(async () => makeMockResponse("", { status: 403 }));
-    h.advanceMs(35000);
-    await h.triggerAlarm();
-    assert.equal(h.sessionStore.sourceState.bluesky.consecutiveErrors, 1);
-    assert.equal(h.sessionStore.sourceState.bluesky.rateLimitedUntil, h.now() + 300000);
-    assert.equal(h.toolbar.badge, "!");
-
-    // 429 with Retry-After respects server header.
-    h.setFetch(async () =>
-      makeMockResponse("", { status: 429, headers: { "Retry-After": "150" } })
-    );
-    h.advanceMs(301000);
-    await h.triggerAlarm();
-    assert.equal(h.sessionStore.sourceState.bluesky.rateLimitedUntil, h.now() + 150000);
-
-    // X and Bluesky authors are namespaced separately (and empty author stays "").
-    const dual = createHarness(
-      {
-        settings: {
-          enabled: true,
-          targetPrefix: "claude.ai/referral/",
-          autoOpen: true,
-          sources: { x: true, bluesky: true },
-        },
-      },
-      { watchedTabId: 1 },
-      [{ id: 1, url: WATCHED_URL }],
-      {
-        grantedOrigins: [...X_ORIGINS, BSKY_ORIGIN],
-        fetchImpl: async () =>
-          makeMockResponse(
-            {
-              posts: [
-                makeBlueskyPost({
-                  handle: "alice.bsky.social",
-                  rkey: "3ksame",
-                  url: "https://claude.ai/referral/BskyAlice1",
-                }),
-              ],
-            },
-            { headers: { "Content-Type": "application/json" } }
-          ),
-      }
-    );
-    await dual.sendMessage(
-      {
-        type: "CANDIDATE_FOUND",
-        url: "https://claude.ai/referral/XAlice1",
-        tweetUrl: "https://x.com/alice/status/1",
-        publishedAt: dual.now(),
-      },
-      dual.watchedSender
-    );
-    await dual.triggerAlarm();
-    assert.equal(dual.sessionStore.openTimes.some((o) => o.author === "x:alice"), true);
-    assert.equal(dual.sessionStore.openTimes.some((o) => o.author === "bluesky:alice.bsky.social"), true);
-  });
-
+describe("v1.2 notifications race, seenCodes eviction, and X filter re-check", () => {
   it("keeps notification target alive across onClosed -> onClicked race and uses bounded notifTargets TTL map (no get(null))", async () => {
     const h = createHarness(
       { settings: { enabled: true, targetPrefix: "claude.ai/referral/", autoOpen: false, notificationsEnabled: true } },
@@ -1479,6 +1374,7 @@ describe("v1.2 Bluesky polling, notifications race, and seenCodes eviction", () 
     assert.equal(h.notifications.length, 1);
     const notif = h.notifications[0];
     assert.ok(notif.id.startsWith("xlr-LongToken_1234567890123456789012-"), notif.id);
+    assert.equal(notif.opts.message, "https://claude.ai/referral/LongToken_1234567890123456789012345678901234567890\nHello world");
     assert.equal("xlr-stale-1" in h.sessionStore.notifTargets, false); // stale entry swept
     assert.equal(h.getSessionGetNullCalls(), 0);
 
@@ -1546,27 +1442,7 @@ describe("v1.2 Bluesky polling, notifications race, and seenCodes eviction", () 
     assert.equal("claude.ai/referral/FreshEvict1" in h.localStore.seenCodes, true);
   });
 
-  it("keeps watching Bluesky when X tab closes and runs expired-cooldown recovery safely", async () => {
-    const h = createHarness(
-      {
-        settings: {
-          enabled: true,
-          targetPrefix: "claude.ai/referral/",
-          sources: { x: true, bluesky: true },
-        },
-        rateLimitedUntil: Date.parse("2026-12-24T17:59:00Z"),
-      },
-      { watchedTabId: 1, authRequired: true },
-      [{ id: 1, url: WATCHED_URL }],
-      { grantedOrigins: [...X_ORIGINS, BSKY_ORIGIN] }
-    );
-
-    await h.closeTab(1);
-    assert.equal(h.localStore.settings.enabled, true);
-    assert.equal(h.sessionStore.watchedTabId, null);
-    assert.equal(h.alarmState.active, true);
-
-    // Expired cooldown alarm when watched tab vanished updates badge + state without throwing.
+  it("runs expired-cooldown recovery safely when watched tab navigated away", async () => {
     const expired = createHarness(
       {
         settings: { enabled: true, targetPrefix: "claude.ai/referral/" },
@@ -1582,13 +1458,13 @@ describe("v1.2 Bluesky polling, notifications race, and seenCodes eviction", () 
     assert.equal(expired.toolbar.badge, "!");
   });
 
-  it("re-checks from:/-from: and excludes on X candidates", async () => {
+  it("re-checks from:/-from:, excludes, and accent-insensitive exclusions on X candidates", async () => {
     const h = createHarness(
       {
         settings: {
           enabled: true,
           targetPrefix: "claude.ai/referral/",
-          queryFilter: "from:@alice -spam",
+          queryFilter: "from:@alice -spam -montreal",
           autoOpen: false,
         },
       },
@@ -1619,11 +1495,23 @@ describe("v1.2 Bluesky polling, notifications race, and seenCodes eviction", () 
     );
     assert.equal(excluded.reason, "filtered_out");
 
+    const accentedExcluded = await h.sendMessage(
+      {
+        type: "CANDIDATE_FOUND",
+        url: "https://claude.ai/referral/HasMtl01",
+        tweetUrl: "https://x.com/alice/status/3",
+        snippet: "Meetup à Montréal ce soir",
+        publishedAt: h.now(),
+      },
+      h.watchedSender
+    );
+    assert.equal(accentedExcluded.reason, "filtered_out");
+
     const good = await h.sendMessage(
       {
         type: "CANDIDATE_FOUND",
         url: "https://claude.ai/referral/GoodDrop1",
-        tweetUrl: "https://x.com/alice/status/3",
+        tweetUrl: "https://x.com/alice/status/4",
         snippet: "here is a real drop",
         publishedAt: h.now(),
       },
@@ -1632,7 +1520,7 @@ describe("v1.2 Bluesky polling, notifications race, and seenCodes eviction", () 
     assert.equal(good.ok, true);
   });
 
-  it("handles Wave 2C verifier fixes: alias matchedPrefix, login redirect auth, X-off/no-X-access toggle, and revoked-X alarm stop", async () => {
+  it("preserves alias matchedPrefix, accepts login-redirect auth, and enforces Firefox/isExtensionPage guards", async () => {
     // 1. Preserves validated alias matchedPrefix even when candidate url is already canonicalized, rejects spoofed prefix.
     const lumaSearch =
       "https://x.com/search?q=(https%3A%2F%2Flu.ma%2F%20OR%20https%3A%2F%2Fluma.com%2F)&src=typed_query&f=live";
@@ -1709,67 +1597,7 @@ describe("v1.2 Bluesky polling, notifications race, and seenCodes eviction", () 
       "unauthorized"
     );
 
-    // 3. TOGGLE_ENABLED(true) with x:true, bluesky:true, hasXAccess:false, hasBlueskyAccess:true starts Bluesky cleanly.
-    const dualDegraded = createHarness(
-      {
-        settings: {
-          enabled: false,
-          targetPrefix: "claude.ai/referral/",
-          sources: { x: true, bluesky: true },
-        },
-      },
-      {},
-      [],
-      { grantedOrigins: [BSKY_ORIGIN] }
-    );
-    const started = await dualDegraded.sendMessage(
-      { type: "TOGGLE_ENABLED", enabled: true },
-      dualDegraded.popupSender
-    );
-    assert.equal(started.settings.enabled, true);
-    assert.equal(dualDegraded.createdTabs.length, 0);
-    assert.equal(dualDegraded.toolbar.badge, "!");
-    assert.match(dualDegraded.toolbar.title, /watching Bluesky \(X access needed\)/i);
-
-    // 4. X tab cannot toggle enabled ON when sources.x is false.
-    const bskyOnlyXTab = createHarness(
-      {
-        settings: {
-          enabled: false,
-          targetPrefix: "claude.ai/referral/",
-          sources: { x: false, bluesky: true },
-        },
-      },
-      { watchedTabId: 1 },
-      [{ id: 1, url: WATCHED_URL }],
-      { grantedOrigins: [...X_ORIGINS, BSKY_ORIGIN] }
-    );
-    assert.equal(
-      (await bskyOnlyXTab.sendMessage({ type: "TOGGLE_ENABLED", enabled: true }, bskyOnlyXTab.watchedSender)).reason,
-      "unauthorized"
-    );
-
-    // 5. Revoking X (without Bluesky runnable) stops alarm, and alarms.onAlarm never reloads/clears watchedTabId without X access.
-    const revokedX = createHarness(
-      {
-        settings: {
-          enabled: true,
-          targetPrefix: "claude.ai/referral/",
-          sources: { x: true, bluesky: false },
-        },
-      },
-      { watchedTabId: 1, lastHeartbeatAt: 0, nextReloadAt: 0 },
-      [{ id: 1, url: WATCHED_URL }]
-    );
-    revokedX.alarmState.active = true;
-    await revokedX.revokeOrigins(["https://twitter.com/*"]);
-    assert.equal(revokedX.alarmState.active, false);
-    assert.equal(revokedX.localStore.settings.enabled, true);
-    await revokedX.triggerAlarm();
-    assert.deepEqual(revokedX.reloadedTabs, []);
-    assert.equal(revokedX.sessionStore.watchedTabId, 1);
-
-    // 6. Firefox skips notifications.onButtonClicked registration; isExtensionPage keeps strict !sender.tab.
+    // 3. Firefox skips notifications.onButtonClicked registration; isExtensionPage keeps strict !sender.tab.
     const ffCheck = createHarness(
       {
         settings: { enabled: true, targetPrefix: "claude.ai/referral/" },
@@ -1788,57 +1616,6 @@ describe("v1.2 Bluesky polling, notifications race, and seenCodes eviction", () 
     const chCheck = createHarness();
     assert.equal(chCheck.hasNotifBtnListener(), true);
   });
-
-  it("ignores X-only from:/-from: clauses on Bluesky while still enforcing keywords and excludes", async () => {
-    const h = createHarness(
-      {
-        settings: {
-          enabled: true,
-          targetPrefix: "claude.ai/referral/",
-          queryFilter: "(from:@alice OR invite) -spam -from:@bob",
-          autoOpen: false,
-          sources: { x: false, bluesky: true },
-        },
-      },
-      {},
-      [],
-      {
-        grantedOrigins: [BSKY_ORIGIN],
-        fetchImpl: async () =>
-          makeMockResponse(
-            {
-              posts: [
-                makeBlueskyPost({
-                  handle: "bob.bsky.social",
-                  rkey: "3kkeep",
-                  text: "Fresh invite here",
-                  url: "https://claude.ai/referral/KeepBsky1",
-                }),
-                makeBlueskyPost({
-                  handle: "carol.bsky.social",
-                  rkey: "3kdrop1",
-                  text: "Fresh invite spam",
-                  url: "https://claude.ai/referral/DropSpam1",
-                }),
-                makeBlueskyPost({
-                  handle: "dave.bsky.social",
-                  rkey: "3kdrop2",
-                  text: "No keyword here",
-                  url: "https://claude.ai/referral/DropMiss1",
-                }),
-              ],
-            },
-            { headers: { "Content-Type": "application/json" } }
-          ),
-      }
-    );
-
-    await h.triggerAlarm();
-    assert.deepEqual(
-      h.localStore.history.map((item) => item.token),
-      ["KeepBsky1"]
-    );
-  });
 });
 
 describe("v2 runtime, security, and reliability fixes", () => {
@@ -1854,164 +1631,25 @@ describe("v2 runtime, security, and reliability fixes", () => {
     assert.equal(h.alarmState.creates, 1);
   });
 
-  it("polls Bluesky every 30s with jitter slack, queues forced repolls while in-flight, and triggers on enable/HUD start", async () => {
-    let fetchCalls = 0;
-    const h = createHarness(
-      {
-        settings: {
-          enabled: true,
-          targetPrefix: "claude.ai/referral/",
-          intervalSec: 25,
-          sources: { x: false, bluesky: true },
-        },
-      },
-      {},
-      [],
-      {
-        grantedOrigins: [BSKY_ORIGIN],
-        fetchImpl: async () => {
-          fetchCalls += 1;
-          // Simulate 1.5s network latency during fetch.
-          h.advanceMs(1500);
-          return makeMockResponse({ posts: [] }, { headers: { "Content-Type": "application/json" } });
-        },
-      }
-    );
-
-    await h.triggerAlarm();
-    assert.equal(fetchCalls, 1);
-
-    // 10s later -> still not due.
-    h.advanceMs(10000);
-    await h.triggerAlarm();
-    assert.equal(fetchCalls, 1);
-
-    // 28.5s after pollStartedAt (27s after fetch completion, within 3s jitter slack) -> polls!
-    h.advanceMs(17000);
-    await h.triggerAlarm();
-    assert.equal(fetchCalls, 2);
-
-    // Forced repoll queued while an earlier fetch is in-flight runs immediately in finally with updated query.
-    let releaseFirst;
-    const seenUrls = [];
-    const raceH = createHarness(
-      {
-        settings: {
-          enabled: true,
-          targetPrefix: "claude.ai/referral/",
-          sources: { x: false, bluesky: true },
-        },
-      },
-      {},
-      [],
-      {
-        grantedOrigins: [BSKY_ORIGIN],
-        fetchImpl: (url) => {
-          seenUrls.push(url);
-          if (seenUrls.length === 1) {
-            return new Promise((resolve) => {
-              releaseFirst = () =>
-                resolve(
-                  makeMockResponse(
-                    { posts: [makeBlueskyPost({ url: "https://claude.ai/referral/StaleOne1" })] },
-                    { headers: { "Content-Type": "application/json" } }
-                  )
-                );
-            });
-          }
-          return Promise.resolve(
-            makeMockResponse(
-              { posts: [makeBlueskyPost({ rkey: "3kluma1", url: "https://lu.ma/fresh99" })] },
-              { headers: { "Content-Type": "application/json" } }
-            )
-          );
-        },
-      }
-    );
-
-    const firstPoll = raceH.triggerAlarm();
-    await raceH.flush(10);
-    assert.equal(seenUrls.length, 1);
-    assert.match(seenUrls[0], /claude\.ai/);
-
-    // Switch targetPrefix while first fetch is still in-flight -> queues forced repoll.
-    await raceH.sendMessage({ type: "UPDATE_SETTINGS", settings: { targetPrefix: "lu.ma/" } }, raceH.popupSender);
-    releaseFirst();
-    await firstPoll;
-    await raceH.flush(30);
-
-    assert.equal(seenUrls.length, 2);
-    assert.match(seenUrls[1], /lu\.ma/);
-    assert.deepEqual(
-      raceH.localStore.history.map((it) => it.token),
-      ["fresh99"]
-    );
-
-    // Enabling Bluesky via UPDATE_SETTINGS while watching triggers immediate poll.
-    let enablePolls = 0;
-    const enableH = createHarness(
-      {
-        settings: { enabled: true, targetPrefix: "claude.ai/referral/", sources: { x: true, bluesky: false } },
-      },
-      { watchedTabId: 1 },
-      [{ id: 1, url: WATCHED_URL }],
-      {
-        grantedOrigins: [...X_ORIGINS, BSKY_ORIGIN],
-        fetchImpl: async () => {
-          enablePolls += 1;
-          return makeMockResponse({ posts: [] }, { headers: { "Content-Type": "application/json" } });
-        },
-      }
-    );
-    await enableH.sendMessage({ type: "UPDATE_SETTINGS", settings: { sources: { bluesky: true } } }, enableH.popupSender);
-    await enableH.flush(30);
-    assert.equal(enablePolls, 1);
-
-    // Starting from X HUD (TOGGLE_ENABLED from watchedSender) also polls Bluesky immediately.
-    let hudPolls = 0;
-    const hudH = createHarness(
-      {
-        settings: { enabled: false, targetPrefix: "claude.ai/referral/", sources: { x: true, bluesky: true } },
-      },
-      {},
-      [{ id: 1, url: WATCHED_URL }],
-      {
-        grantedOrigins: [...X_ORIGINS, BSKY_ORIGIN],
-        fetchImpl: async () => {
-          hudPolls += 1;
-          return makeMockResponse({ posts: [] }, { headers: { "Content-Type": "application/json" } });
-        },
-      }
-    );
-    await hudH.sendMessage({ type: "TOGGLE_ENABLED", enabled: true }, hudH.watchedSender);
-    await hudH.flush(30);
-    assert.equal(hudPolls, 1);
-  });
-
-  it("clears watchedTabId, authRequired, and autoDiscardable when sources.x turns off, on autoPause, and on nav-away", async () => {
-    const h = createHarness(
-      {
-        settings: { enabled: true, targetPrefix: "claude.ai/referral/", sources: { x: true, bluesky: true } },
-      },
+  it("clears watchedTabId, authRequired, and autoDiscardable on pause, autoPause, and nav-away", async () => {
+    const pauseH = createHarness(
+      { settings: ON },
       { watchedTabId: 1, authRequired: true },
-      [{ id: 1, url: WATCHED_URL }],
-      { grantedOrigins: [...X_ORIGINS, BSKY_ORIGIN] }
+      [{ id: 1, url: WATCHED_URL }]
     );
-
-    const updated = await h.sendMessage(
-      { type: "UPDATE_SETTINGS", settings: { sources: { x: false } } },
-      h.popupSender
+    const paused = await pauseH.sendMessage(
+      { type: "TOGGLE_ENABLED", enabled: false },
+      pauseH.popupSender
     );
-    assert.equal(updated.watchedTabId, null);
-    assert.equal(updated.authRequired, false);
-    assert.equal(h.sessionStore.watchedTabId, null);
-    assert.equal(h.sessionStore.authRequired, false);
+    assert.equal(paused.watchedTabId, null);
+    assert.equal(paused.authRequired, false);
+    assert.equal(pauseH.sessionStore.watchedTabId, null);
+    assert.equal(pauseH.sessionStore.authRequired, false);
     assert.equal(
-      h.updatedTabs.some((u) => u.id === 1 && u.props && u.props.autoDiscardable === true),
+      pauseH.updatedTabs.some((u) => u.id === 1 && u.props && u.props.autoDiscardable === true),
       true
     );
-    assert.equal(h.toolbar.badge, ""); // Bluesky still watching cleanly (no false "!")
-    assert.equal((await post(h, "XOffDrop1", "alice")).reason, "disabled");
+    assert.equal((await post(pauseH, "PausedDrop1", "alice")).reason, "disabled");
 
     // autoPause releases autoDiscardable and clears watchedTabId.
     const autoH = watching({ ...ON, pauseAfterAutoOpen: true });
@@ -2066,89 +1704,7 @@ describe("v2 runtime, security, and reliability fixes", () => {
     );
   });
 
-  it("auto-enables Bluesky on permissions.onAdded, revives alarm on xAdded, and handles simultaneous permissions.onRemoved + stale Bluesky clear", async () => {
-    // Firefox popup auto-close fix: paused user grants Bluesky -> sources.bluesky flips ON without polling yet.
-    let pausedPolls = 0;
-    const ffPaused = createHarness(
-      { settings: { enabled: false, targetPrefix: "claude.ai/referral/", sources: { x: true, bluesky: false } } },
-      {},
-      [],
-      {
-        firefox: true,
-        fetchImpl: async () => {
-          pausedPolls += 1;
-          return makeMockResponse({ posts: [] }, { headers: { "Content-Type": "application/json" } });
-        },
-      }
-    );
-    await ffPaused.grantOrigins([BSKY_ORIGIN]);
-    assert.equal(ffPaused.localStore.settings.sources.bluesky, true);
-    assert.equal(pausedPolls, 0);
-
-    // Active watcher grants Bluesky -> enables sources.bluesky, syncs alarm, polls immediately, no X reload.
-    let livePolls = 0;
-    const ffLive = createHarness(
-      { settings: { enabled: true, targetPrefix: "claude.ai/referral/", sources: { x: true, bluesky: false } } },
-      { watchedTabId: 1 },
-      [{ id: 1, url: WATCHED_URL }],
-      {
-        firefox: true,
-        fetchImpl: async () => {
-          livePolls += 1;
-          return makeMockResponse({ posts: [] }, { headers: { "Content-Type": "application/json" } });
-        },
-      }
-    );
-    await ffLive.grantOrigins([BSKY_ORIGIN]);
-    await ffLive.flush(30);
-    assert.equal(ffLive.localStore.settings.sources.bluesky, true);
-    assert.equal(ffLive.alarmState.active, true);
-    assert.equal(livePolls, 1);
-    assert.deepEqual(ffLive.reloadedTabs, []);
-
-    // xAdded while enabled revives watchdog alarm after X was revoked.
-    const reviveH = watching();
-    reviveH.alarmState.active = true;
-    await reviveH.revokeOrigins(["https://twitter.com/*"]);
-    assert.equal(reviveH.alarmState.active, false);
-    await reviveH.grantOrigins(["https://twitter.com/*"]);
-    assert.equal(reviveH.alarmState.active, true);
-
-    // Independent if blocks in permissions.onRemoved: revoking BOTH X and Bluesky clears ALL Bluesky error/cooldown state and stops alarm.
-    const bothRevoked = createHarness(
-      { settings: { enabled: true, targetPrefix: "claude.ai/referral/", sources: { x: true, bluesky: true } } },
-      {
-        watchedTabId: 1,
-        sourceState: {
-          bluesky: {
-            etag: '"e1"',
-            lastPollAt: 1000,
-            nextPollAt: 5000,
-            rateLimitedUntil: Date.parse("2026-12-24T19:00:00Z"),
-            consecutiveErrors: 3,
-            lastError: "http_429",
-          },
-        },
-      },
-      [{ id: 1, url: WATCHED_URL }],
-      { grantedOrigins: [...X_ORIGINS, BSKY_ORIGIN] }
-    );
-    bothRevoked.alarmState.active = true;
-    await bothRevoked.revokeOrigins([...X_ORIGINS, BSKY_ORIGIN]);
-    assert.equal(bothRevoked.localStore.settings.sources.bluesky, false);
-    assert.equal(bothRevoked.localStore.settings.enabled, false);
-    assert.equal(bothRevoked.alarmState.active, false);
-    assert.deepEqual(bothRevoked.sessionStore.sourceState.bluesky, {
-      etag: "",
-      lastPollAt: 0,
-      nextPollAt: 0,
-      rateLimitedUntil: 0,
-      consecutiveErrors: 0,
-      lastError: "",
-    });
-  });
-
-  it("evaluates AST filters fail-closed for -\"url:scam\", preserves (AI -crypto) OR macOS, and enforces Bluesky -lang:xx", async () => {
+  it("evaluates AST filters fail-closed for -\"url:scam\" and preserves (AI -crypto) OR macOS", async () => {
     // 1. Fail-closed: -"url:scam" must NOT fail open on X re-check!
     const scamH = watching({ ...ON, queryFilter: 'from:official -"url:scam"', autoOpen: false });
     const bypassAttempt = await post(scamH, "Bypass01", "attacker", { snippet: "url:scam" });
@@ -2162,52 +1718,9 @@ describe("v2 runtime, security, and reliability fixes", () => {
     const orH = watching({ ...ON, queryFilter: "(AI -crypto) OR macOS", autoOpen: false });
     const macPost = await post(orH, "MacDrop1", "alice", { snippet: "macOS crypto beta" });
     assert.equal(macPost.ok, true);
-
-    // 3. Bluesky -lang:xx filters posts using record.langs.
-    const langH = createHarness(
-      {
-        settings: {
-          enabled: true,
-          targetPrefix: "claude.ai/referral/",
-          queryFilter: "invite -lang:ja",
-          autoOpen: false,
-          sources: { x: false, bluesky: true },
-        },
-      },
-      {},
-      [],
-      {
-        grantedOrigins: [BSKY_ORIGIN],
-        fetchImpl: async () =>
-          makeMockResponse(
-            {
-              posts: [
-                makeBlueskyPost({
-                  rkey: "3kja1",
-                  text: "Fresh invite",
-                  url: "https://claude.ai/referral/LangJa01",
-                  langs: ["ja"],
-                }),
-                makeBlueskyPost({
-                  rkey: "3ken1",
-                  text: "Fresh invite",
-                  url: "https://claude.ai/referral/LangEn01",
-                  langs: ["en"],
-                }),
-              ],
-            },
-            { headers: { "Content-Type": "application/json" } }
-          ),
-      }
-    );
-    await langH.triggerAlarm();
-    assert.deepEqual(
-      langH.localStore.history.map((i) => i.token),
-      ["LangEn01"]
-    );
   });
 
-  it("allows login-redirect HUD Pause from watchedTabId only, fixes dual-source badge, and starts cleanly right after X grant", async () => {
+  it("allows login-redirect HUD Pause from watchedTabId only and starts cleanly right after X grant", async () => {
     // 1. Login-redirect HUD Pause.
     const loginH = createHarness(
       { settings: ON },
@@ -2232,31 +1745,9 @@ describe("v2 runtime, security, and reliability fixes", () => {
       true
     );
 
-    // 2. Badge shows "!" when X+Bluesky are both on and X tab is gone; guards authRequired with xActive.
-    const dualGone = createHarness(
-      { settings: { enabled: true, targetPrefix: "claude.ai/referral/", sources: { x: true, bluesky: true } } },
-      { watchedTabId: 1 },
-      [{ id: 1, url: WATCHED_URL }],
-      { grantedOrigins: [...X_ORIGINS, BSKY_ORIGIN] }
-    );
-    await dualGone.closeTab(1);
-    assert.equal(dualGone.toolbar.badge, "!");
-    assert.match(dualGone.toolbar.icon, /watching/);
-    assert.match(dualGone.toolbar.title, /watching Bluesky \(X tab is gone\)/i);
-
-    const bskyStaleAuth = createHarness(
-      { settings: { enabled: true, targetPrefix: "claude.ai/referral/", sources: { x: false, bluesky: true } } },
-      { watchedTabId: null, authRequired: true },
-      [],
-      { grantedOrigins: [BSKY_ORIGIN] }
-    );
-    await bskyStaleAuth.sendMessage({ type: "UPDATE_SETTINGS", settings: { intervalSec: 30 } }, bskyStaleAuth.popupSender);
-    assert.equal(bskyStaleAuth.toolbar.badge, "");
-    assert.match(bskyStaleAuth.toolbar.title, /watching$/i);
-
-    // 3. Granting X permission then immediately calling OPEN_OR_FOCUS_SEARCH / TOGGLE_ENABLED starts cleanly.
+    // 2. Granting X permission then immediately calling OPEN_OR_FOCUS_SEARCH starts cleanly.
     const afterGrant = createHarness(
-      { settings: { enabled: false, targetPrefix: "claude.ai/referral/", sources: { x: true, bluesky: false } } },
+      { settings: { enabled: false, targetPrefix: "claude.ai/referral/" } },
       {},
       [],
       { grantedOrigins: [] }
