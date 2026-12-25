@@ -53,9 +53,14 @@
 
 html {
   width: 22.5rem;
+  max-width: 22.5rem;
+  overflow-x: hidden;
 }
 
 body {
+  width: 22.5rem;
+  max-width: 22.5rem;
+  overflow-x: hidden;
   background: var(--bg);
   color: var(--ink);
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -65,6 +70,8 @@ body {
 
 main {
   position: relative;
+  width: 22.5rem;
+  contain: inline-size;
 }
 
 [hidden] {
@@ -281,6 +288,8 @@ input[type="radio"] {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
   padding: 8px 8px 0 16px;
 }
 
@@ -290,12 +299,13 @@ input[type="radio"] {
   color: var(--ink-2);
   font-size: 0.75rem;
   line-height: 1rem;
+  overflow-wrap: break-word;
 }
 
 /* First run */
 
 .picker {
-  max-height: 224px;
+  max-height: 256px;
   margin: 12px 16px 16px;
   border-bottom: 1px solid var(--line);
   overflow-y: auto;
@@ -477,6 +487,8 @@ input[type="radio"] {
   display: flex;
   align-items: center;
   gap: 2px;
+  min-width: 0;
+  max-width: 100%;
   min-height: 22px;
   margin: 4px 10px 0 16px;
   color: var(--ink-2);
@@ -691,6 +703,8 @@ input[type="radio"] {
   display: flex;
   flex-direction: column;
   justify-content: center;
+  min-width: 0;
+  max-width: 100%;
   padding: 6px 8px 6px 16px;
 }
 
@@ -706,6 +720,7 @@ input[type="radio"] {
 .row-top {
   display: flex;
   align-items: center;
+  min-width: 0;
   min-height: 40px;
 }
 
@@ -783,6 +798,8 @@ input[type="radio"] {
 }
 
 .snippet {
+  min-width: 0;
+  max-width: 100%;
   margin-top: 2px;
   padding-right: 8px;
   overflow: hidden;
@@ -1009,7 +1026,7 @@ a.quiet.post.ghost {
 
 .qr-dialog {
   width: 18.5rem;
-  max-width: calc(100vw - 24px);
+  max-width: calc(100% - 24px);
   margin: auto;
   padding: 12px 16px 16px;
   border: 1px solid var(--control);
