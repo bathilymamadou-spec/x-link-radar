@@ -61,16 +61,15 @@
   let hudMinimized = false;
 
   const getTargetOpts = () => ({ aliasPrefixes: Array.isArray(settings.aliasPrefixes) ? settings.aliasPrefixes : [] });
-  const isXSourceEnabled = () => settings.sources?.x !== false;
   const isRateLimited = () => Date.now() < rateLimitedUntil;
   const secondsUntilReload = () => Math.max(0, Math.ceil((nextReloadAt - Date.now()) / 1000));
   const getEffectiveIntervalSec = () => Math.max(Lib.MIN_INTERVAL_SEC, settings.intervalSec, adaptiveIntervalSec || 0);
   const isOnLoginPath = () => LOGIN_PATH_RE.test(location.pathname || "");
   const isOnSearchPage = () => Lib.isTargetSearchUrl(location.href, settings.targetPrefix, getTargetOpts());
   const isAuthWallOnWatchedLogin = () =>
-    authRequired && Boolean(settings.enabled) && isXSourceEnabled() && isWatchedTab && isOnLoginPath();
+    authRequired && Boolean(settings.enabled) && isWatchedTab && isOnLoginPath();
   const shouldShowHud = () => isOnSearchPage() || isAuthWallOnWatchedLogin();
-  const isActiveOnThisPage = () => Boolean(settings.enabled) && isXSourceEnabled() && isWatchedTab && isOnSearchPage();
+  const isActiveOnThisPage = () => Boolean(settings.enabled) && isWatchedTab && isOnSearchPage();
   const isSearchEndpoint = (endpoint) => endpoint === "SearchTimeline" || endpoint === "adaptive";
 
   function disconnectObserver() {
@@ -167,7 +166,7 @@
   }
 
   function triggerAuthRequired() {
-    if (!isActiveOnThisPage() && !(Boolean(settings.enabled) && isXSourceEnabled() && isWatchedTab && isOnLoginPath())) {
+    if (!isActiveOnThisPage() && !(Boolean(settings.enabled) && isWatchedTab && isOnLoginPath())) {
       return;
     }
     const wasAuthRequired = authRequired;
@@ -181,7 +180,7 @@
   }
 
   async function tryClaimWatcher() {
-    if (!settings.enabled || !isXSourceEnabled() || !isOnSearchPage() || isWatchedTab) return;
+    if (!settings.enabled || !isOnSearchPage() || isWatchedTab) return;
     const now = Date.now();
     if (now - lastClaimAttemptAt < 4000) return;
     lastClaimAttemptAt = now;
@@ -246,7 +245,7 @@
       sendHeartbeat();
       queueAllArticles();
       scheduleDomScan(150);
-    } else if (settings.enabled && isXSourceEnabled() && isOnSearchPage() && !isWatchedTab) {
+    } else if (settings.enabled && isOnSearchPage() && !isWatchedTab) {
       tryClaimWatcher();
     }
   }
@@ -568,7 +567,7 @@
   }
 
   function detectLoginWall() {
-    if (authRequired || !isXSourceEnabled()) return;
+    if (authRequired) return;
     if (!isActiveOnThisPage() && !(Boolean(settings.enabled) && isWatchedTab && isOnLoginPath())) return;
     if (Date.now() - lastNavAt <= 3000 || document.readyState !== "complete") return;
     if (hasLoginWallDom()) triggerAuthRequired();
@@ -828,7 +827,7 @@
     if (!hudHost || !hudRefs) return;
     hudHost.style.display = "block";
     const active = isActiveOnThisPage();
-    const needsAuth = authRequired && Boolean(settings.enabled) && isXSourceEnabled() && isWatchedTab;
+    const needsAuth = authRequired && Boolean(settings.enabled) && isWatchedTab;
     const rateLimited = active && isRateLimited();
     const needsLatest = isOnSearchPage() && !Lib.isLatestSearchUrl(location.href, settings.targetPrefix, getTargetOpts());
     const found = sessionHits > 0 ? `${sessionHits} link${sessionHits === 1 ? "" : "s"}` : "";
@@ -844,7 +843,7 @@
       const fewLeft = Number.isFinite(rateLimitRemaining) && rateLimitRemaining <= 20;
       status = "Watching";
       details = [`${secondsUntilReload()}s`, found, fewLeft ? `${rateLimitRemaining} checks left` : ""];
-    } else if (settings.enabled && isXSourceEnabled() && !isWatchedTab) {
+    } else if (settings.enabled && !isWatchedTab) {
       status = "Not watching this tab";
       details = [];
     }
@@ -861,7 +860,7 @@
     hudRefs.detail.classList.toggle("hidden", !hudRefs.detail.textContent);
 
     const canPause = active || isAuthWallOnWatchedLogin();
-    hudRefs.toggleBtn.textContent = canPause ? "Pause" : settings.enabled && isXSourceEnabled() ? "Watch this tab" : "Start";
+    hudRefs.toggleBtn.textContent = canPause ? "Pause" : settings.enabled ? "Watch this tab" : "Start";
     hudRefs.toggleBtn.classList.toggle("go", !canPause);
     hudRefs.latestBtn.classList.toggle("hidden", hudMinimized || !needsLatest || needsAuth);
     hudRefs.toggleBtn.classList.toggle("hidden", hudMinimized);
@@ -941,7 +940,7 @@
         detectLoginWall();
         signalMainHookReady();
       }
-      const needsState = !hasState || (settings.enabled && isXSourceEnabled() && !isWatchedTab && isOnSearchPage());
+      const needsState = !hasState || (settings.enabled && !isWatchedTab && isOnSearchPage());
       if (needsState && Date.now() - lastStateRefreshAt >= 5000) refreshStateFromBackground();
 
       if (isActiveOnThisPage()) {

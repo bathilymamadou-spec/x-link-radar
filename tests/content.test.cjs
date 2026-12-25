@@ -1688,53 +1688,13 @@ describe("main-hook.js — error handling and AUTH_REQUIRED", () => {
   });
 });
 
-describe("content.js — Wave B2 fixes (PING, sources.x, CLEAR_RATE_LIMIT, entities, observer)", () => {
+describe("content.js — Wave A2 / hardening (PING, CLEAR_RATE_LIMIT, entities, observer)", () => {
   it("responds { ok: true } to PING messages", async () => {
     const harness = createContentHarness();
     await harness.flushMicrotasks();
     const res = await harness.emitRuntime({ type: "PING" });
     assert.equal(res.responded, true);
     assert.deepEqual({ ...res.response }, { ok: true });
-  });
-
-  it("gates watching, claiming, polling, reloads, and auth reports when sources.x is false", async () => {
-    const harness = createContentHarness({
-      initialState: {
-        settings: {
-          enabled: true,
-          targetPrefix: "testflight.apple.com/join/",
-          aliasPrefixes: [],
-          queryFilter: "",
-          intervalSec: 20,
-          maxAgeSec: 120,
-          sources: { x: false, bluesky: true },
-        },
-        isWatchedTab: true,
-        sessionHits: 0,
-        rateLimitedUntil: 0,
-        authRequired: false,
-      },
-    });
-    await harness.flushMicrotasks();
-    assert.equal(harness.observerLog.connected, false);
-    assert.equal(harness.messagesOfType("CLAIM_WATCHER").length, 0);
-
-    await harness.emitWindowMessage({
-      source: "XLR_MAIN_HOOK",
-      type: "TIMELINE_DATA",
-      tweets: [
-        {
-          tweetUrl: "https://x.com/alice/status/9001",
-          publishedAt: harness.now() - 1000,
-          text: "https://testflight.apple.com/join/NoXSrc12",
-          urls: [{ expandedUrl: "https://testflight.apple.com/join/NoXSrc12" }],
-        },
-      ],
-    });
-    await harness.advance(30000);
-    assert.equal(harness.messagesOfType("CANDIDATE_FOUND").length, 0);
-    assert.equal(harness.messagesOfType("CLAIM_WATCHER").length, 0);
-    assert.equal(harness.reloadCalls.length, 0);
   });
 
   it("awaits CLEAR_RATE_LIMIT before window.location.reload() and prevents double reloads", async () => {
@@ -1749,7 +1709,6 @@ describe("content.js — Wave B2 fixes (PING, sources.x, CLEAR_RATE_LIMIT, entit
           queryFilter: "",
           intervalSec: 25,
           maxAgeSec: 120,
-          sources: { x: true, bluesky: false },
         },
         isWatchedTab: true,
         sessionHits: 0,
@@ -1801,7 +1760,6 @@ describe("content.js — Wave B2 fixes (PING, sources.x, CLEAR_RATE_LIMIT, entit
           queryFilter: "Q&A",
           intervalSec: 25,
           maxAgeSec: 120,
-          sources: { x: true, bluesky: false },
         },
         isWatchedTab: true,
         sessionHits: 0,
@@ -1838,7 +1796,6 @@ describe("content.js — Wave B2 fixes (PING, sources.x, CLEAR_RATE_LIMIT, entit
           queryFilter: "",
           intervalSec: 25,
           maxAgeSec: 120,
-          sources: { x: true, bluesky: false },
         },
         isWatchedTab: false,
         sessionHits: 0,
@@ -1864,7 +1821,6 @@ describe("content.js — Wave B2 fixes (PING, sources.x, CLEAR_RATE_LIMIT, entit
           queryFilter: "",
           intervalSec: 25,
           maxAgeSec: 120,
-          sources: { x: true, bluesky: false },
         },
         isWatchedTab: true,
       },
@@ -1916,12 +1872,209 @@ describe("content.js — Wave B2 fixes (PING, sources.x, CLEAR_RATE_LIMIT, entit
           queryFilter: "",
           intervalSec: 25,
           maxAgeSec: 120,
-          sources: { x: true, bluesky: false },
         },
         isWatchedTab: false,
       },
     });
     assert.equal(harness.observerLog.connected, false);
     assert.ok(harness.observerLog.disconnectCount >= 1);
+  });
+});
+
+describe("content.js — Wave A1 matcher integration ({ aliasPrefixes: [] })", () => {
+  it("extracts and emits Google Forms /viewform link with canonical url and dedup key", async () => {
+    const tok120 = "1FAIpQLSe" + "aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789".repeat(3) + "abc";
+    assert.equal(tok120.length, 120);
+    const rawFormUrl = `https://docs.google.com/forms/d/e/${tok120}/viewform?usp=sf_link`;
+    const formPrefix = "docs.google.com/forms/d/e/";
+    const searchUrl =
+      "https://x.com/search?q=https%3A%2F%2Fdocs.google.com%2Fforms%2Fd%2Fe%2F&src=typed_query&f=live";
+
+    const harness = createContentHarness({
+      url: searchUrl,
+      initialState: {
+        settings: {
+          enabled: true,
+          targetPrefix: formPrefix,
+          aliasPrefixes: [],
+          queryFilter: "",
+          intervalSec: 25,
+          maxAgeSec: 120,
+        },
+        isWatchedTab: true,
+        sessionHits: 0,
+        rateLimitedUntil: 0,
+        authRequired: false,
+      },
+    });
+    await harness.flushMicrotasks();
+
+    // GraphQL path
+    await harness.emitWindowMessage({
+      source: "XLR_MAIN_HOOK",
+      type: "TIMELINE_DATA",
+      tweets: [
+        {
+          tweetUrl: "https://x.com/formsorg/status/10101",
+          publishedAt: harness.now() - 1000,
+          text: `Apply here ${rawFormUrl}`,
+          urls: [{ expandedUrl: rawFormUrl }],
+        },
+      ],
+    });
+
+    const found = harness.messagesOfType("CANDIDATE_FOUND");
+    assert.equal(found.length, 1);
+    assert.equal(found[0].token, tok120);
+    assert.equal(found[0].key, `${formPrefix}${tok120}`);
+    assert.equal(found[0].url, `https://${formPrefix}${tok120}/viewform`);
+    assert.equal(found[0].matchedPrefix, formPrefix);
+
+    // DOM path deduplicates the exact same author/key and accepts /viewform from DOM anchor too
+    const col = harness.dom.h("div", { "data-testid": "primaryColumn" });
+    const art = makeTweetArticle(harness.dom, {
+      outerTime: new Date(harness.now() - 2000).toISOString(),
+      outerAuthor: "formsdom",
+      outerId: "10102",
+      outerTextNodes: ["DOM form post"],
+      outerLinks: [rawFormUrl],
+    });
+    col.appendChild(art);
+    harness.dom.body.appendChild(col);
+    await harness.notifyDomAdded([art]);
+    await harness.advance(300);
+
+    const allFound = harness.messagesOfType("CANDIDATE_FOUND");
+    assert.equal(allFound.length, 2);
+    assert.equal(allFound[1].author, "formsdom");
+    assert.equal(allFound[1].key, `${formPrefix}${tok120}`);
+    assert.equal(allFound[1].url, `https://${formPrefix}${tok120}/viewform`);
+  });
+
+  it("enforces mixed-case custom path (example.com/Invite/ matches /Invite/ and ignores /invite/)", async () => {
+    const customPrefix = "example.com/Invite/";
+    const searchUrl =
+      "https://x.com/search?q=https%3A%2F%2Fexample.com%2FInvite%2F&src=typed_query&f=live";
+
+    const harness = createContentHarness({
+      url: searchUrl,
+      initialState: {
+        settings: {
+          enabled: true,
+          targetPrefix: customPrefix,
+          aliasPrefixes: [],
+          queryFilter: "",
+          intervalSec: 25,
+          maxAgeSec: 120,
+        },
+        isWatchedTab: true,
+        sessionHits: 0,
+        rateLimitedUntil: 0,
+        authRequired: false,
+      },
+    });
+    await harness.flushMicrotasks();
+
+    await harness.emitWindowMessage({
+      source: "XLR_MAIN_HOOK",
+      type: "TIMELINE_DATA",
+      tweets: [
+        {
+          tweetUrl: "https://x.com/alice/status/20201",
+          publishedAt: harness.now() - 1000,
+          text: "Wrong case https://example.com/invite/AbC123",
+          urls: [{ expandedUrl: "https://example.com/invite/AbC123" }],
+        },
+        {
+          tweetUrl: "https://x.com/bob/status/20202",
+          publishedAt: harness.now() - 1000,
+          text: "Right case https://example.com/Invite/AbC123",
+          urls: [{ expandedUrl: "https://example.com/Invite/AbC123" }],
+        },
+      ],
+    });
+
+    const found = harness.messagesOfType("CANDIDATE_FOUND");
+    assert.equal(found.length, 1);
+    assert.equal(found[0].author, "bob");
+    assert.equal(found[0].token, "AbC123");
+    assert.equal(found[0].key, "example.com/Invite/AbC123");
+    assert.equal(found[0].url, "https://example.com/Invite/AbC123");
+
+    // Verify DOM scan path enforces the same case sensitivity
+    const col = harness.dom.h("div", { "data-testid": "primaryColumn" });
+    const lowerArt = makeTweetArticle(harness.dom, {
+      outerTime: new Date(harness.now() - 2000).toISOString(),
+      outerAuthor: "carol",
+      outerId: "20203",
+      outerTextNodes: ["https://example.com/invite/AbC123"],
+      outerLinks: ["https://example.com/invite/AbC123"],
+    });
+    const upperArt = makeTweetArticle(harness.dom, {
+      outerTime: new Date(harness.now() - 2000).toISOString(),
+      outerAuthor: "dave",
+      outerId: "20204",
+      outerTextNodes: ["https://example.com/Invite/AbC123"],
+      outerLinks: ["https://example.com/Invite/AbC123"],
+    });
+    col.append(lowerArt, upperArt);
+    harness.dom.body.appendChild(col);
+    await harness.notifyDomAdded([lowerArt, upperArt]);
+    await harness.advance(300);
+
+    const allFound = harness.messagesOfType("CANDIDATE_FOUND");
+    assert.equal(allFound.length, 2);
+    assert.equal(allFound[1].author, "dave");
+    assert.equal(allFound[1].url, "https://example.com/Invite/AbC123");
+  });
+
+  it("matches accent-insensitive queryFilter ('Montreal' matches 'Meetup à Montréal ce soir')", async () => {
+    const lumaSearchUrl =
+      "https://x.com/search?q=https%3A%2F%2Flu.ma%2F&src=typed_query&f=live";
+
+    const harness = createContentHarness({
+      url: lumaSearchUrl,
+      initialState: {
+        settings: {
+          enabled: true,
+          targetPrefix: "lu.ma/",
+          aliasPrefixes: [],
+          queryFilter: "Montreal",
+          intervalSec: 25,
+          maxAgeSec: 3600,
+        },
+        isWatchedTab: true,
+        sessionHits: 0,
+        rateLimitedUntil: 0,
+        authRequired: false,
+      },
+    });
+    await harness.flushMicrotasks();
+
+    await harness.emitWindowMessage({
+      source: "XLR_MAIN_HOOK",
+      type: "TIMELINE_DATA",
+      tweets: [
+        {
+          tweetUrl: "https://x.com/mtlhost/status/30301",
+          publishedAt: harness.now() - 1000,
+          text: "Meetup à Montréal ce soir https://lu.ma/mtl-demo-26",
+          urls: [{ expandedUrl: "https://lu.ma/mtl-demo-26" }],
+        },
+        {
+          tweetUrl: "https://x.com/parishost/status/30302",
+          publishedAt: harness.now() - 1000,
+          text: "Meetup à Paris ce soir https://lu.ma/par-demo-26",
+          urls: [{ expandedUrl: "https://lu.ma/par-demo-26" }],
+        },
+      ],
+    });
+
+    const found = harness.messagesOfType("CANDIDATE_FOUND");
+    assert.equal(found.length, 1);
+    assert.equal(found[0].author, "mtlhost");
+    assert.equal(found[0].token, "mtl-demo-26");
+    assert.equal(found[0].url, "https://lu.ma/mtl-demo-26");
+    assert.equal(found[0].snippet, "Meetup à Montréal ce soir");
   });
 });
