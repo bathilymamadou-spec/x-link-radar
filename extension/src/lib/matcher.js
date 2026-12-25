@@ -13,8 +13,20 @@
   ]);
 
   const PRESETS = Object.freeze([
-    Object.freeze({ id: "claude", label: "Claude Pass", prefix: "claude.ai/referral/", subtitle: "7-day Pro trials" }),
-    Object.freeze({ id: "testflight", label: "TestFlight", prefix: "testflight.apple.com/join/", subtitle: "iOS & macOS betas" }),
+    Object.freeze({
+      id: "claude",
+      label: "Claude Pass",
+      prefix: "claude.ai/referral/",
+      subtitle: "7-day Pro trials",
+      defaults: Object.freeze({ autoOpen: true, maxAgeSec: 120 }),
+    }),
+    Object.freeze({
+      id: "testflight",
+      label: "TestFlight",
+      prefix: "testflight.apple.com/join/",
+      subtitle: "iOS & macOS betas",
+      defaults: Object.freeze({ autoOpen: true, maxAgeSec: 600 }),
+    }),
     Object.freeze({
       id: "luma",
       label: "Luma Events",
@@ -23,6 +35,7 @@
       subtitle: "Events & demos",
       minTokenLen: 3,
       reservedTokens: LUMA_RESERVED_TOKENS,
+      defaults: Object.freeze({ autoOpen: false, maxAgeSec: 3600 }),
     }),
   ]);
 
@@ -42,7 +55,6 @@
     soundEnabled: true,
     notificationsEnabled: true,
     ignoreQuoted: false,
-    sources: Object.freeze({ x: true, bluesky: false }),
   });
 
   const PLACEHOLDER_TOKENS = new Set([
@@ -50,7 +62,6 @@
     "abcdefgh", "username", "yourlink", "api", "faq", "help", "blog", "home", "auth",
     "login", "logout", "admin", "null", "none", "true", "false", "undefined", "test",
   ]);
-
   const GENERIC_PATH_WORDS = new Set([
     ...PLACEHOLDER_TOKENS, ...LUMA_RESERVED_TOKENS,
     "invites", "referrals", "join", "redeem", "contact", "download", "share", "claim",
@@ -58,20 +69,17 @@
     "page", "info", "more", "feed", "search", "watch", "play", "read", "list", "form",
     "forms", "survey", "waitlist",
   ]);
-
   const STOPWORDS_3 = new Set([
     "the", "for", "and", "new", "get", "app", "api", "faq", "pro", "all", "dev", "www",
     "org", "com", "net", "pdf", "jpg", "png", "zip", "use", "try", "see", "buy", "ios",
     "mac", "win", "web", "bot", "url", "ref", "doc", "git", "hub", "key", "src", "err",
     "tmp", "old", "now", "vip", "pay", "log", "run", "set", "add", "del", "via", "per", "etc",
   ]);
-
   const LINK_SHORTENERS = new Set([
     "t.co", "bit.ly", "tinyurl.com", "goo.gl", "is.gd", "ow.ly", "buff.ly", "cutt.ly",
     "rebrand.ly", "lnkd.in", "rb.gy", "t.ly", "shorturl.at", "tiny.cc", "dub.sh",
     "dlvr.it", "l.facebook.com", "forms.gle", "amzn.to", "youtu.be", "x.co", "luma.link",
   ]);
-
   const REDIRECT_PARAM_RE = /^(?:redirect|return|dest)/i;
   const REDIRECT_PARAMS = new Set([
     "next", "url", "goto", "continue", "dest", "target", "callback", "to", "r", "u", "link", "forward", "out",
@@ -90,11 +98,7 @@
   const MAX_CANONICAL_URL_LEN = 1024;
   const MAX_TOKEN_LEN = 256;
   const MAX_EXTRACTED_MATCHES = 50;
-  const MAX_QUERY_PARAMS = 8;
-  const MAX_QUERY_PARAM_VAL_LEN = 256;
-  const MAX_QUERY_PARAM_KEY_LEN = 64;
   const MAX_ALIASES = 4;
-  const MAX_SEGMENTS = 6;
   const MAX_FILTER_LEN = 200;
   const MAX_FILTER_TOKENS = 12;
   const MAX_SEARCH_QUERY_LEN = 480;
@@ -104,16 +108,10 @@
   const LEFT_BOUNDARY = "(?<![A-Za-z0-9._/@=&?#%-])";
   const REPEATED_CHAR_RE = /^(.)\1+$/i;
   const TRAILING_PUNCT = ".,)]!?\"';:}`";
-
   const BLOCKED_FILTER_OPERATORS = new Set([
     "since", "until", "since_time", "until_time", "since_id", "max_id", "within_time",
     "url", "domain", "site", "near", "within", "geocode", "http", "https",
   ]);
-  const SAFE_FILTER_FLAGS = new Set([
-    "replies", "retweets", "nativeretweets", "quote", "links", "media",
-    "images", "videos", "verified", "blue_verified", "news", "spaces",
-  ]);
-  const COUNT_OPERATORS = new Set(["min_faves", "min_retweets", "min_replies"]);
   const HANDLE_RE = /^[A-Za-z0-9_]{1,15}$/;
   const LANG_RE = /^[a-z]{2,3}$/i;
   const ALLOWED_SEARCH_PARAMS = new Set(["q", "src", "f"]);
@@ -121,11 +119,9 @@
     "typed_query", "recent_search_click", "spelling_expansion_revert_click", "hashtag_click",
   ]);
   const SEARCH_HOSTS = new Set(["x.com", "twitter.com"]);
-  const TWEET_URL_RE =
-    /^https:\/\/(?:x|twitter)\.com\/(?:([A-Za-z0-9_]{1,15})|i\/web)\/status\/(\d{1,20})$/;
+  const TWEET_URL_RE = /^https:\/\/(?:x|twitter)\.com\/(?:([A-Za-z0-9_]{1,15})|i\/web)\/status\/(\d{1,20})$/;
   const HTML_ENTITIES = Object.freeze({ amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " });
 
-  // 13-locale X UI patterns (EN, FR, ES, PT, DE, IT, JA, KO, ZH, AR, RU, TR, NL).
   const SHOW_NEW_POSTS_RES = [
     /^(?:Show|See)\s+(?:\d+(?:[.,\s\u00a0\u202f]\d{3})*\s+(?:new\s+)?|new\s+)(?:post|posts|tweet|tweets|results?)\s*$/iu,
     /^(?:Afficher|Voir)\s+(?:\d+(?:[.,\s\u00a0\u202f]\d{3})*\s+(?:nouveau(?:x)?\s+)?|(?:de\s+|les\s+)?nouveau(?:x)?\s+)(?:post|posts|tweet|tweets|r[ée]sultats?)\s*$/iu,
@@ -159,32 +155,22 @@
   const X_LOGIN_WALL_RES = [
     /sign in to x|log in to x|don['’]t miss what['’]s happening/i,
     /connectez-vous [àa] x|se connecter [àa] x|ne manquez pas ce qui se passe/i,
-    /inici(?:a|ar) sesi[óo]n en x|no te pierdas lo que est[áa] pasando/i,
-    /entrar no x|fa[çc]a login no x|n[ãa]o perca o que est[áa] acontecendo/i,
-    /bei x anmelden|melde dich bei x an|verpasse nicht,? was gerade passiert/i,
-    /accedi a x|non perderti ci[òo] che sta succedendo/i,
-    /Xにログイン|今起きていることを見つけよう/,
-    /X에 로그인|지금 일어나고 있는 일/,
-    /登录\s*X|登入\s*X|别错过正在发生的事|別錯過正在發生的事/i,
-    /تسجيل الدخول إلى X|سجّل الدخول إلى X|لا تفوّت ما يحدث/i,
-    /вой(?:дите|ти) в x|не пропустите,? что происходит/i,
-    /x['’]e giriş yap|olup bitenleri kaçırma/i,
-    /log in bij x|inloggen bij x|mis niet wat er gebeurt/i,
   ];
   const NO_RESULTS_RE =
     /(?:\bno results for\b|\baucun r[ée]sultat pour\b|\bno hay resultados para\b|\bnenhum resultado para\b|\bkeine ergebnisse f[üu]r\b|\bnessun risultato per\b|一致する結果はありません|검색\s*결과가\s*없습니다|没有找到|找不到相關結果|لا توجد نتائج لـ|ничего не найдено|sonu[çc] bulunamad[ıi]|geen resultaten voor)/i;
 
   const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const foldAccents = (str) => String(str || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
   const isRedirectParamName = (k) => REDIRECT_PARAMS.has(k) || REDIRECT_PARAM_RE.test(k);
+  const formatQueryEntries = (entries) => entries.map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join("&");
+
   const isBlockedHost = (host) => {
     const h = String(host || "").toLowerCase();
     return !h || h === "localhost" || BLOCKED_HOST_SUFFIX_RE.test(h) || h.startsWith("[") || h.includes(":") || IPV4_OR_INT_HOST_RE.test(h);
   };
   function isShortenerOrRedirector(host, path = "/") {
     const h = String(host || "").toLowerCase().replace(/^www\./, "");
-    if (LINK_SHORTENERS.has(h) || h === "safelinks.protection.outlook.com" || h.endsWith(".safelinks.protection.outlook.com")) {
-      return true;
-    }
+    if (LINK_SHORTENERS.has(h) || h === "safelinks.protection.outlook.com" || h.endsWith(".safelinks.protection.outlook.com")) return true;
     const p = String(path || "/").toLowerCase();
     return (h === "google.com" && (p === "/url" || p.startsWith("/url/"))) || (h === "youtube.com" && (p === "/redirect" || p.startsWith("/redirect/")));
   }
@@ -200,10 +186,9 @@
     const qIdx = rest.indexOf("?");
     const pathOnly = (qIdx === -1 ? rest : rest.slice(0, qIdx)) || "/";
     if (DOT_SEGMENT_RE.test(pathOnly) || isShortenerOrRedirector(host, pathOnly)) return "";
-    if (!rest) return host + "/";
+    if (!rest) return `${host}/`;
     if (!rest.startsWith("/") && !rest.startsWith("?")) return "";
-    const lowerPath = pathOnly.toLowerCase();
-    return qIdx === -1 ? host + (lowerPath.endsWith("/") ? lowerPath : `${lowerPath}/`) : host + lowerPath + rest.slice(qIdx);
+    return qIdx === -1 ? host + (pathOnly.endsWith("/") ? pathOnly : `${pathOnly}/`) : host + pathOnly + rest.slice(qIdx);
   }
 
   function parseTargetPrefix(raw) {
@@ -213,10 +198,9 @@
       let url;
       try { url = new URL(`https://${normalized}`); } catch { return null; }
       const host = url.hostname.toLowerCase().replace(/^www\./, "");
-      const path = (url.pathname || "/").toLowerCase();
+      const path = url.pathname || "/";
       if (isBlockedHost(host) || isShortenerOrRedirector(host, path)) return null;
-      const staticParams = [];
-      const emptyParams = [];
+      const staticParams = [], emptyParams = [];
       for (const [k, v] of url.searchParams.entries()) {
         if (!k) continue;
         if (v === "") emptyParams.push(k);
@@ -227,20 +211,17 @@
       }
       const queryParam = emptyParams[emptyParams.length - 1] || "";
       if (!queryParam) return null;
-      const qs = [...staticParams.map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`), `${encodeURIComponent(queryParam)}=`].join("&");
+      const qs = formatQueryEntries([...staticParams, [queryParam, ""]]);
       return { prefix: `${host}${path}?${qs}`, host, path, queryParam, staticParams };
     }
     const slashIdx = normalized.indexOf("/");
     const host = slashIdx === -1 ? normalized : normalized.slice(0, slashIdx);
-    let path = slashIdx === -1 ? "/" : normalized.slice(slashIdx).toLowerCase();
+    let path = slashIdx === -1 ? "/" : normalized.slice(slashIdx);
     if (!path.endsWith("/")) path += "/";
     return { prefix: `${host}${path}`, host, path, queryParam: null, staticParams: [] };
   }
 
-  const normalizeTargetPrefix = (raw) => {
-    const parsed = parseTargetPrefix(raw);
-    return parsed ? parsed.prefix : "";
-  };
+  const normalizeTargetPrefix = (raw) => parseTargetPrefix(raw)?.prefix || "";
 
   function isShortLink(raw) {
     const text = String(raw || "").trim().replace(/^https?:\/\//i, "");
@@ -273,17 +254,18 @@
     return "";
   }
 
-  function getPresetByPrefix(prefix) {
-    const norm = normalizeTargetPrefix(prefix);
-    return norm ? PRESETS.find((p) => p.prefix === norm || (Array.isArray(p.aliases) && p.aliases.includes(norm))) || null : null;
+  function findPreset(norm) {
+    if (!norm) return null;
+    const lower = norm.toLowerCase();
+    return PRESETS.find((p) => p.prefix.toLowerCase() === lower || (Array.isArray(p.aliases) && p.aliases.some((a) => a.toLowerCase() === lower))) || null;
   }
+  const getPresetByPrefix = (prefix) => findPreset(normalizeTargetPrefix(prefix));
 
   function normalizeAliases(rawList, primaryPrefix) {
     if (!Array.isArray(rawList) || !rawList.length) return [];
     const primary = typeof primaryPrefix === "string" ? parseTargetPrefix(primaryPrefix) : primaryPrefix;
     if (!primary) return [];
-    const out = [];
-    const seen = new Set([primary.prefix]);
+    const out = [], seen = new Set([primary.prefix]);
     for (const item of rawList) {
       if (out.length >= MAX_ALIASES) break;
       if (typeof item !== "string") continue;
@@ -296,45 +278,21 @@
     return out;
   }
 
-  function normalizeSuffix(raw) {
-    if (typeof raw !== "string") return "";
-    const t = raw.trim().replace(/\/+$/, "");
-    if (!t || CONTROL_OR_INVISIBLE_RE.test(t) || t.includes("\\") || t.includes("..") || ENCODED_TRAVERSAL_RE.test(t) || /[?#]/.test(t)) return "";
-    return t.startsWith("/") ? t : `/${t}`;
-  }
-
-  function normalizeParamNameList(rawList) {
-    if (!Array.isArray(rawList)) return [];
-    const out = [];
-    const seen = new Set();
-    for (const item of rawList) {
-      if (typeof item !== "string") continue;
-      const k = item.trim().toLowerCase();
-      if (k && k.length <= MAX_QUERY_PARAM_KEY_LEN && !CONTROL_OR_INVISIBLE_RE.test(k) && !seen.has(k)) {
-        seen.add(k);
-        out.push(k);
-      }
-    }
-    return out;
-  }
-
   function parseSpecInternal(target, opts) {
     const primary = parseTargetPrefix(target);
     if (!primary) return null;
     const o = opts && typeof opts === "object" ? opts : {};
-    const preset = PRESETS.find((p) => p.prefix === primary.prefix || (Array.isArray(p.aliases) && p.aliases.includes(primary.prefix))) || null;
-    const rawAliases = o.aliasPrefixes !== undefined ? o.aliasPrefixes : preset && preset.prefix === primary.prefix && Array.isArray(preset.aliases) ? preset.aliases : [];
+    const preset = findPreset(primary.prefix);
+    const isPrimaryPreset = Boolean(preset && preset.prefix.toLowerCase() === primary.prefix.toLowerCase());
+    const rawAliases = o.aliasPrefixes !== undefined ? o.aliasPrefixes : isPrimaryPreset && Array.isArray(preset.aliases) ? preset.aliases : [];
     const parsedPrefixes = [primary];
     for (const a of normalizeAliases(rawAliases, primary)) {
       const p = parseTargetPrefix(a);
       if (p) parsedPrefixes.push(p);
     }
-    const hosts = [...new Set(parsedPrefixes.map((p) => p.host))];
-    const clampInt = (v, fb, lo, hi) => Math.max(lo, Math.min(hi, Math.floor(Number.isFinite(Number(v)) ? Number(v) : fb)));
     const minTokenLen = (o.minTokenLen !== undefined ? Number(o.minTokenLen) : preset?.minTokenLen) === 3 ? 3 : 4;
-    const maxTokenLen = clampInt(o.maxTokenLen !== undefined ? o.maxTokenLen : preset?.maxTokenLen, MAX_TOKEN_LEN, minTokenLen, MAX_TOKEN_LEN);
-    const minSegments = clampInt(o.minSegments !== undefined ? o.minSegments : preset?.minSegments, 1, 1, MAX_SEGMENTS);
-    const maxSegments = clampInt(o.maxSegments !== undefined ? o.maxSegments : preset?.maxSegments, minSegments, minSegments, MAX_SEGMENTS);
+    const rawMax = o.maxTokenLen !== undefined ? Number(o.maxTokenLen) : preset?.maxTokenLen;
+    const maxTokenLen = Math.max(minTokenLen, Math.min(MAX_TOKEN_LEN, Math.floor(Number.isFinite(rawMax) ? rawMax : MAX_TOKEN_LEN)));
     const reservedTokens = new Set();
     for (const src of [preset?.reservedTokens, o.reservedTokens]) {
       if (src instanceof Set || Array.isArray(src)) {
@@ -351,16 +309,10 @@
         queryParam: primary.queryParam,
         staticParams: primary.staticParams,
         prefixes: parsedPrefixes.map((p) => p.prefix),
-        hosts,
+        hosts: [...new Set(parsedPrefixes.map((p) => p.host))],
         minTokenLen,
         maxTokenLen,
-        minSegments,
-        maxSegments,
-        suffix: normalizeSuffix(o.suffix !== undefined ? o.suffix : preset?.suffix),
         reservedTokens,
-        keepParams: normalizeParamNameList(o.keepParams !== undefined ? o.keepParams : preset?.keepParams),
-        keyParams: normalizeParamNameList(o.keyParams !== undefined ? o.keyParams : preset?.keyParams),
-        stripAmbiguousParams: o.stripAmbiguousParams !== undefined ? Boolean(o.stripAmbiguousParams) : true,
       },
     };
   }
@@ -375,55 +327,11 @@
     return spec.hosts.some((h) => lower.includes(h));
   }
 
-  function isValidSegment(seg, spec, isSingle, isFirst) {
-    if (typeof seg !== "string" || !seg || !SEGMENT_RE.test(seg)) return false;
-    const lower = seg.toLowerCase();
-    if (isSingle) {
-      return !(seg.length < spec.minTokenLen || seg.length > spec.maxTokenLen || REPEATED_CHAR_RE.test(seg) || PLACEHOLDER_TOKENS.has(lower) || (seg.length === 3 && STOPWORDS_3.has(lower)) || spec.reservedTokens.has(lower));
-    }
-    return !(seg.length >= 3 && REPEATED_CHAR_RE.test(seg)) && !(isFirst && spec.reservedTokens.has(lower));
-  }
-
   function isValidToken(token, spec) {
-    if (typeof token !== "string" || !token) return false;
-    const segs = token.split("/");
-    if (segs.length < spec.minSegments || segs.length > spec.maxSegments || token.length < spec.minTokenLen || token.length > spec.maxTokenLen) return false;
-    if (segs.length === 1) return isValidSegment(segs[0], spec, true, true);
-    if (REPEATED_CHAR_RE.test(token)) return false;
-    let allPlaceholders = true;
-    for (let i = 0; i < segs.length; i++) {
-      if (!isValidSegment(segs[i], spec, false, i === 0)) return false;
-      const lower = segs[i].toLowerCase();
-      if (!PLACEHOLDER_TOKENS.has(lower) && !(segs[i].length === 3 && STOPWORDS_3.has(lower))) allPlaceholders = false;
-    }
-    return !allPlaceholders;
-  }
-
-  const formatQueryEntries = (entries) => entries.map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join("&");
-
-  function collectExtraParams(searchParams, spec, primaryParamName, staticParams, reservedSlots) {
-    if (!spec.keepParams.length && !spec.keyParams.length) return [];
-    const primaryLower = primaryParamName ? primaryParamName.toLowerCase() : "";
-    const staticKeys = new Set(staticParams.map(([k]) => k.toLowerCase()));
-    const allowed = new Set([...spec.keepParams, ...spec.keyParams]);
-    const kept = [];
-    for (const [k, v] of searchParams.entries()) {
-      const nl = k.toLowerCase();
-      if (!allowed.has(nl) || nl.length > MAX_QUERY_PARAM_KEY_LEN || v.length > MAX_QUERY_PARAM_VAL_LEN) continue;
-      if (CONTROL_OR_INVISIBLE_RE.test(nl) || CONTROL_OR_INVISIBLE_RE.test(v)) continue;
-      if ((primaryLower && nl === primaryLower) || staticKeys.has(nl) || isRedirectParamName(nl) || DANGEROUS_PARAM_VALUE_RE.test(v)) continue;
-      if (spec.stripAmbiguousParams && nl === "s" && /^\d{1,3}$/.test(v)) continue;
-      kept.push([k, v]);
-    }
-    kept.sort((a, b) => (a[0] !== b[0] ? (a[0] < b[0] ? -1 : 1) : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0));
-    return kept.slice(0, Math.max(0, MAX_QUERY_PARAMS - reservedSlots));
-  }
-
-  function buildKeyWithOptionalParams(baseKey, extraParams, spec) {
-    if (!spec.keyParams.length || !extraParams.length) return baseKey;
-    const keySet = new Set(spec.keyParams);
-    const entries = extraParams.filter(([k]) => keySet.has(k.toLowerCase()));
-    return entries.length ? `${baseKey}${baseKey.includes("?") ? "&" : "?"}${formatQueryEntries(entries)}` : baseKey;
+    if (typeof token !== "string" || !token || !SEGMENT_RE.test(token)) return false;
+    if (token.length < spec.minTokenLen || token.length > spec.maxTokenLen || REPEATED_CHAR_RE.test(token)) return false;
+    const lower = token.toLowerCase();
+    return !(PLACEHOLDER_TOKENS.has(lower) || (token.length === 3 && STOPWORDS_3.has(lower)) || spec.reservedTokens.has(lower));
   }
 
   // ---- Unified queryFilter parser / formatter / AST evaluator ----
@@ -471,28 +379,17 @@
       const body = negated ? word.slice(1) : word;
       const opMatch = body.match(/^([A-Za-z_][A-Za-z0-9_]*):(.*)$/);
       if (opMatch) {
-        const op = opMatch[1].toLowerCase();
-        const arg = opMatch[2];
+        const op = opMatch[1].toLowerCase(), arg = opMatch[2];
         if (BLOCKED_FILTER_OPERATORS.has(op)) return fail(`Operator '${op}:' is not allowed in filter.`);
-        if (op === "from" || op === "to") {
+        if (op === "from") {
           const h = arg.replace(/^@/, "");
-          if (!HANDLE_RE.test(h)) return fail(`Invalid handle for '${op}:'.`);
+          if (!HANDLE_RE.test(h)) return fail("Invalid handle for 'from:'.");
           const lower = h.toLowerCase();
-          items.push({ kind: "op", op, negated, value: lower, raw: `${negated ? "-" : ""}${op}:${lower}` });
+          items.push({ kind: "op", op: "from", negated, value: lower, raw: `${negated ? "-" : ""}from:${lower}` });
         } else if (op === "lang") {
           if (!LANG_RE.test(arg)) return fail("Invalid language code for 'lang:'.");
           const lower = arg.toLowerCase();
           items.push({ kind: "op", op: "lang", negated, value: lower, raw: `${negated ? "-" : ""}lang:${lower}` });
-        } else if (op === "filter") {
-          const lower = arg.toLowerCase();
-          if (!SAFE_FILTER_FLAGS.has(lower)) return fail(`Unsupported filter flag '${arg}'.`);
-          items.push({ kind: "op", op: "filter", negated, value: lower, raw: `${negated ? "-" : ""}filter:${lower}` });
-        } else if (COUNT_OPERATORS.has(op)) {
-          const num = Number(arg);
-          if (negated || !/^\d{1,7}$/.test(arg) || !Number.isFinite(num) || num < 0 || num > 1000000) {
-            return fail(`Invalid value for '${op}:'.`);
-          }
-          items.push({ kind: "op", op, negated: false, value: num, raw: `${op}:${num}` });
         } else {
           return fail(`Unsupported operator '${op}:'.`);
         }
@@ -512,25 +409,25 @@
     }
 
     // Precedence: unquoted comma-OR binds tighter than space-AND, which binds tighter than explicit OR.
-    // "Paris, SF -crypto" -> "(Paris OR SF) -crypto"; "Paris, SF, AI" -> "Paris OR SF OR AI".
     let pos = 0;
     const unwrap = (list) => (list.length === 1 && list[0].kind === "group" ? list[0].node : { type: "and", items: list });
-    const parseAtom = () => {
+    const parseAtom = (inParens) => {
       const it = items[pos];
       if (!it || it.kind === ")" || it.kind === "OR" || it.kind === ",") return null;
       pos++;
       if (it.kind !== "(") return { ok: true, item: it };
+      if (inParens) return { ok: false, error: "Nested parentheses are not supported in filter." };
       const sub = parseOrExpr(true);
       return sub.ok ? { ok: true, item: { kind: "group", node: sub.node } } : sub;
     };
-    const parseCommaOr = () => {
-      const first = parseAtom();
+    const parseCommaOr = (inParens) => {
+      const first = parseAtom(inParens);
       if (!first) return { ok: false, error: "Misplaced separator in filter." };
       if (!first.ok) return first;
       const branches = [[first.item]];
       while (pos < items.length && items[pos].kind === ",") {
         pos++;
-        const next = parseAtom();
+        const next = parseAtom(inParens);
         if (!next) return { ok: false, error: "Dangling comma in filter." };
         if (!next.ok) return next;
         branches.push([next.item]);
@@ -539,8 +436,7 @@
     };
     const parseOrExpr = (isNested) => {
       const branches = [];
-      let current = [];
-      let sawOr = false;
+      let current = [], sawOr = false;
       while (pos < items.length) {
         const it = items[pos];
         if (it.kind === ")") {
@@ -559,7 +455,7 @@
           continue;
         }
         if (it.kind === ",") return { ok: false, error: "Misplaced comma in filter." };
-        const part = parseCommaOr();
+        const part = parseCommaOr(isNested);
         if (!part.ok) return part;
         current.push(part.item);
       }
@@ -577,66 +473,6 @@
   const formatFilterNode = (n) => (n.type === "or" ? n.branches.map((b) => b.map(formatFilterItem).join(" ")).join(" OR ") : n.items.map(formatFilterItem).join(" "));
   const validateQueryFilter = (raw) => { const r = parseFilter(raw); return { ok: r.ok, value: r.value, error: r.error }; };
   const normalizeQueryFilter = (raw) => { const r = parseFilter(raw); return r.ok ? r.value : ""; };
-
-  function formatFilterForBluesky(queryFilter) {
-    const res = parseFilter(queryFilter);
-    if (!res.ok || !res.ast) return { q: "", lang: "" };
-    let lang = "";
-    const stripItem = (it, top) => {
-      if (it.kind === "group") {
-        const c = stripNode(it.node, false);
-        return !c ? null : c.type === "and" && c.items.length === 1 ? c.items[0] : { kind: "group", node: c };
-      }
-      if (it.kind === "op") {
-        if (it.op === "lang" && !it.negated && top && !lang) lang = it.value;
-        return null;
-      }
-      return it;
-    };
-    const stripNode = (n, top) => {
-      if (n.type === "or") {
-        const branches = n.branches.map((b) => b.map((it) => stripItem(it, false)).filter(Boolean)).filter((b) => b.length);
-        return !branches.length ? null : branches.length === 1 ? { type: "and", items: branches[0] } : { type: "or", branches };
-      }
-      const kept = n.items.map((it) => stripItem(it, top)).filter(Boolean);
-      return kept.length ? { type: "and", items: kept } : null;
-    };
-    const cleaned = stripNode(res.ast, true);
-    return { q: cleaned ? formatFilterNode(cleaned) : "", lang };
-  }
-
-  function parseTextFilter(queryFilter) {
-    const out = { includeTerms: [], excludeTerms: [], orGroups: [], fromHandles: [], excludeHandles: [], filterFlags: [], lang: null, excludeLangs: [] };
-    const res = parseFilter(queryFilter);
-    if (!res.ok || !res.ast) return out;
-    const visit = (n, inOr) => {
-      if (n.type === "or") {
-        const flat = n.branches.map((b) =>
-          b.length === 1 && (b[0].kind === "term" || b[0].kind === "phrase")
-            ? `${b[0].negated ? "-" : ""}${b[0].value.toLowerCase()}`
-            : b.map((it) => (it.kind === "group" ? formatFilterItem(it) : it.raw).toLowerCase()).join(" ")
-        );
-        if (flat.length) out.orGroups.push(flat);
-        return;
-      }
-      for (const it of n.items) {
-        if (it.kind === "group") visit(it.node, inOr);
-        else if (it.kind === "phrase" || it.kind === "term") {
-          const val = it.value.toLowerCase();
-          if (it.negated) out.excludeTerms.push(val);
-          else if (!inOr) out.includeTerms.push(val);
-        } else if (it.kind === "op") {
-          if (it.op === "from") (it.negated ? out.excludeHandles : !inOr ? out.fromHandles : []).push(it.value);
-          else if (it.op === "lang") {
-            if (it.negated) out.excludeLangs.push(it.value);
-            else if (!inOr && !out.lang) out.lang = it.value;
-          } else if (it.op === "filter") out.filterFlags.push(`${it.negated ? "-" : ""}${it.value}`);
-        }
-      }
-    };
-    visit(res.ast, false);
-    return out;
-  }
 
   function buildSearchUrl(targetPrefix, queryFilter = "", opts = {}) {
     const info = parseSpecInternal(targetPrefix, opts) || parseSpecInternal(DEFAULT_TARGET_PREFIX, {});
@@ -658,8 +494,7 @@
 
   function queryMentionsPrefix(query, pSpec) {
     const lower = query.toLowerCase();
-    const negDepth = new Uint8Array(lower.length);
-    const stack = [];
+    const negDepth = new Uint8Array(lower.length), stack = [];
     for (let i = 0; i < lower.length; i++) {
       if (lower[i] === "(") stack.push((stack.length > 0 && stack[stack.length - 1]) || (i > 0 && lower[i - 1] === "-"));
       else if (lower[i] === ")" && stack.length) stack.pop();
@@ -668,16 +503,14 @@
     const cleanPath = pSpec.path.replace(/\/+$/, "").toLowerCase();
     const hostPathTarget = `${pSpec.host}${pSpec.path !== "/" ? cleanPath : ""}`;
     const re = new RegExp(`(?:^|[\\s("'])(?:https?:\\/\\/)?(?:www\\.)?${escapeRegex(hostPathTarget)}(?:$|[\\s"')/?&])`, "gi");
-    let matched = false;
-    let m;
+    let matched = false, m;
     while ((m = re.exec(lower)) !== null) {
       const termPos = m.index + (m[0].length > 0 && /[\s("']/.test(m[0][0]) ? 1 : 0);
       if ((m.index > 0 && lower[m.index - 1] === "-") || negDepth[termPos]) continue;
       matched = true;
       break;
     }
-    if (!matched) return false;
-    return !pSpec.queryParam || new RegExp(`(?:^|[?&\\s])${escapeRegex(pSpec.queryParam.toLowerCase())}=`, "i").test(lower);
+    return matched && (!pSpec.queryParam || new RegExp(`(?:^|[?&\\s])${escapeRegex(pSpec.queryParam.toLowerCase())}=`, "i").test(lower));
   }
 
   function isTargetSearchUrl(urlStr, targetPrefix, opts = {}) {
@@ -697,8 +530,7 @@
     if (!isTargetSearchUrl(urlStr, targetPrefix, opts)) return false;
     const params = new URL(urlStr).searchParams;
     for (const k of params.keys()) if (!ALLOWED_SEARCH_PARAMS.has(k)) return false;
-    const f = params.getAll("f");
-    const src = params.getAll("src");
+    const f = params.getAll("f"), src = params.getAll("src");
     if (params.getAll("q").length !== 1 || f.length > 1 || (f.length === 1 && f[0] !== "live")) return false;
     if (src.length > 1 || (src.length === 1 && !ALLOWED_SEARCH_SRC.has(src[0]))) return false;
     return params.get("q") === new URL(buildSearchUrl(targetPrefix, queryFilter, opts)).searchParams.get("q");
@@ -725,21 +557,21 @@
       }
       const tokenVals = parsed.searchParams.getAll(pSpec.queryParam);
       if (tokenVals.length !== 1 || !isValidToken(tokenVals[0], spec)) return null;
-      const baseEntries = [...spec.staticParams, [spec.queryParam, tokenVals[0]]];
-      const extra = collectExtraParams(parsed.searchParams, spec, pSpec.queryParam, pSpec.staticParams, baseEntries.length);
-      const baseKey = `${spec.host}${spec.path}?${formatQueryEntries(baseEntries)}`;
-      const url = `https://${spec.host}${spec.path}?${formatQueryEntries([...baseEntries, ...extra])}`;
-      return url.length > MAX_CANONICAL_URL_LEN ? null : { token: tokenVals[0], key: buildKeyWithOptionalParams(baseKey, extra, spec), url, matchedPrefix: pSpec.prefix };
+      const baseKey = `${spec.host}${spec.path}?${formatQueryEntries([...spec.staticParams, [spec.queryParam, tokenVals[0]]])}`;
+      const url = `https://${baseKey}`;
+      return url.length > MAX_CANONICAL_URL_LEN ? null : { token: tokenVals[0], key: baseKey, url, matchedPrefix: pSpec.prefix };
     }
     if (!parsed.pathname.startsWith(pSpec.path)) return null;
-    let rem = parsed.pathname.slice(pSpec.path.length).replace(/\/+$/, "");
+    const rem = parsed.pathname.slice(pSpec.path.length).replace(/\/+$/, "");
     if (!rem) return null;
-    if (spec.suffix && rem.toLowerCase().endsWith(spec.suffix.toLowerCase())) rem = rem.slice(0, -spec.suffix.length).replace(/\/+$/, "");
-    if (!rem || !isValidToken(rem, spec)) return null;
-    const extra = collectExtraParams(parsed.searchParams, spec, "", [], 0);
-    const canonicalPath = `${spec.canonicalPrefix}${rem}${spec.suffix || ""}`;
-    const url = extra.length ? `https://${canonicalPath}?${formatQueryEntries(extra)}` : `https://${canonicalPath}`;
-    return url.length > MAX_CANONICAL_URL_LEN ? null : { token: rem, key: buildKeyWithOptionalParams(`${spec.canonicalPrefix}${rem}`, extra, spec), url, matchedPrefix: pSpec.prefix };
+    const segs = rem.split("/");
+    if (segs.length > 2 || (segs.length === 2 && segs[1].toLowerCase() !== "viewform")) return null;
+    const token = segs[0];
+    if (!isValidToken(token, spec)) return null;
+    const isGoogleForm = pSpec.host === "docs.google.com" && pSpec.path.toLowerCase() === "/forms/d/e/";
+    const key = `${spec.canonicalPrefix}${token}`;
+    const url = `https://${key}${segs.length === 2 || isGoogleForm ? "/viewform" : ""}`;
+    return url.length > MAX_CANONICAL_URL_LEN ? null : { token, key, url, matchedPrefix: pSpec.prefix };
   }
 
   function matchWithInfo(rawUrl, info) {
@@ -782,8 +614,7 @@
     if (typeof text !== "string" || !text) return [];
     const info = parseSpecInternal(targetPrefix, opts);
     if (!info) return [];
-    const results = [];
-    const seen = new Set();
+    const results = [], seen = new Set();
     const inv = "\\u2026\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F-\\u009F\\u061C\\u200B-\\u200D\\u200E\\u200F\\u202A-\\u202E\\u2060\\u2066-\\u2069\\uFEFF\\u00AD\\u034F";
     for (const pSpec of info.parsedPrefixes) {
       if (results.length >= MAX_EXTRACTED_MATCHES) break;
@@ -793,8 +624,7 @@
       let m;
       while ((m = re.exec(text)) !== null && results.length < MAX_EXTRACTED_MATCHES) {
         const before = text.slice(Math.max(0, m.index - MAX_URL_LEN), m.index).split(/\s/).pop();
-        if (/:\/\/|[a-z0-9-]\.[a-z]{2,}[/?#:]/i.test(before)) continue;
-        if (m[0].includes("\u2026") || m[0].includes("...")) continue;
+        if (/:\/\/|[a-z0-9-]\.[a-z]{2,}[/?#:]/i.test(before) || m[0].includes("\u2026") || m[0].includes("...")) continue;
         const parsed = matchWithInfo(/^https?:\/\//i.test(m[0]) ? m[0] : `https://${m[0]}`, info);
         if (parsed && !seen.has(parsed.key)) { seen.add(parsed.key); results.push(parsed); }
       }
@@ -846,7 +676,7 @@
   }
 
   function termMatchesText(term, textNoUrls, textWithUrls) {
-    const needle = String(term || "").toLowerCase();
+    const needle = foldAccents(term);
     if (!needle) return true;
     const haystack = needle.includes("/") || needle.includes(".") ? textWithUrls : textNoUrls;
     if (!needle.includes(" ") && /^[\p{L}\p{N}_]+$/u.test(needle)) {
@@ -878,21 +708,16 @@
     const author = String(m.author || "").replace(/^@/, "").trim().toLowerCase();
     const langs = normalizeLangList(m);
     const cleaned = (typeof m.text === "string" ? m.text : "").slice(0, 25000).replace(/[\r\n\t\u00A0\u2028\u2029]+/g, " ").replace(STRIP_INVISIBLE_RE, "").replace(/(\p{M}{2})\p{M}+/gu, "$1");
-    const withUrls = cleaned.replace(/\s+/g, " ").trim().toLowerCase();
-    const noUrls = stripUrlsFromText(cleaned, []).replace(/\s+/g, " ").trim().toLowerCase();
+    const withUrls = foldAccents(cleaned.replace(/\s+/g, " ").trim());
+    const noUrls = foldAccents(stripUrlsFromText(cleaned, []).replace(/\s+/g, " ").trim());
 
     const evalLeaf = (it) => {
       if (it.kind === "phrase" || it.kind === "term") {
         const hit = termMatchesText(it.value, noUrls, withUrls);
         return it.negated ? !hit : hit;
       }
-      if (it.op === "from") return o.ignoreFrom ? true : it.negated ? !author || author !== it.value : Boolean(author) && author === it.value;
+      if (it.op === "from") return it.negated ? !author || author !== it.value : Boolean(author) && author === it.value;
       if (it.op === "lang") return !langs.length ? true : it.negated ? !langs.includes(it.value) : langs.includes(it.value);
-      if (it.op === "filter") {
-        if (it.value === "replies" && typeof m.isReply === "boolean") return it.negated ? !m.isReply : m.isReply;
-        if ((it.value === "retweets" || it.value === "nativeretweets") && typeof m.isRetweet === "boolean") return it.negated ? !m.isRetweet : m.isRetweet;
-        if (it.value === "quote" && typeof m.isQuoted === "boolean") return it.negated ? !m.isQuoted : m.isQuoted;
-      }
       return true;
     };
     const evalItem = (it, top) => (it.kind === "group" ? evalNode(it.node, top) : o.recheckOnly && top && !it.negated && it.op !== "from" ? true : evalLeaf(it));
@@ -902,22 +727,17 @@
 
   function isSafeHttpsUrl(raw, maxLen = MAX_URL_LEN) {
     const limit = Number.isFinite(Number(maxLen)) ? Math.max(0, Number(maxLen)) : MAX_URL_LEN;
-    if (typeof raw !== "string" || !raw || raw.length > limit || raw !== raw.trim()) return false;
-    if (/\s/.test(raw) || raw.includes("\\") || CONTROL_OR_INVISIBLE_RE.test(raw)) return false;
+    if (typeof raw !== "string" || !raw || raw.length > limit || raw !== raw.trim() || /\s/.test(raw) || raw.includes("\\") || CONTROL_OR_INVISIBLE_RE.test(raw)) return false;
     const proto = raw.match(/^https:\/\//i);
     if (!proto) return false;
     const auth = raw.slice(proto[0].length).split(/[/?#]/)[0];
     if (!auth || auth.includes("@") || auth.includes(":") || auth.startsWith("[")) return false;
-    try {
-      const p = new URL(raw);
-      return p.protocol === "https:" && !p.username && !p.password && !p.port && !isBlockedHost(p.hostname);
-    } catch { return false; }
+    try { const p = new URL(raw); return p.protocol === "https:" && !p.username && !p.password && !p.port && !isBlockedHost(p.hostname); } catch { return false; }
   }
 
   function sanitizeTweetUrl(rawUrl) {
     const m = typeof rawUrl === "string" ? rawUrl.trim().match(TWEET_URL_RE) : null;
-    if (!m) return { tweetUrl: "", author: "" };
-    return { author: m[1] || "", tweetUrl: m[1] ? `https://x.com/${m[1]}/status/${m[2]}` : `https://x.com/i/web/status/${m[2]}` };
+    return m ? { author: m[1] || "", tweetUrl: m[1] ? `https://x.com/${m[1]}/status/${m[2]}` : `https://x.com/i/web/status/${m[2]}` } : { tweetUrl: "", author: "" };
   }
 
   function isFresh(publishedAtMs, maxAgeSec, nowMs = Date.now()) {
@@ -992,10 +812,9 @@
     PRESETS, DEFAULT_TARGET_PREFIX, MIN_INTERVAL_SEC, DEFAULT_SETTINGS, CONTROL_OR_INVISIBLE_RE,
     normalizeTargetPrefix, isShortLink, withoutCode, parseTargetPrefix, parseTargetSpec,
     getPresetByPrefix, normalizeAliases, textMentionsTargetHost, validateQueryFilter,
-    normalizeQueryFilter, formatFilterForBluesky, buildSearchUrl, isTargetSearchUrl,
-    isOwnSearchUrl, isLatestSearchUrl, ensureLatestSearchUrl, matchTargetUrl,
-    matchTargetUrlDetailed, extractTargetUrlsFromText, sanitizeSnippet, parseTextFilter,
-    matchesTextFilter, isSafeHttpsUrl, sanitizeTweetUrl, isFresh, formatAge,
+    normalizeQueryFilter, buildSearchUrl, isTargetSearchUrl, isOwnSearchUrl, isLatestSearchUrl,
+    ensureLatestSearchUrl, matchTargetUrl, matchTargetUrlDetailed, extractTargetUrlsFromText,
+    sanitizeSnippet, matchesTextFilter, isSafeHttpsUrl, sanitizeTweetUrl, isFresh, formatAge,
     formatCountdownShort, matchesShowNewPostsLabel, isXErrorText, isXLoginWallText,
     isXNoResultsText, computeSafeIntervalSec, createSerialQueue, pruneSeenMap,
   };
