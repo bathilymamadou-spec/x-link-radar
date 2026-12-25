@@ -69,6 +69,7 @@ function createHarness(
   const notifClickListeners = [];
   const notifBtnListeners = [];
   const notifClosedListeners = [];
+  let notifBtnListenerRegistered = false;
   const removedListeners = [];
   const updatedListeners = [];
   const installedListeners = [];
@@ -205,7 +206,12 @@ function createHarness(
         clearedNotifs.push(id);
       },
       onClicked: { addListener: (fn) => notifClickListeners.push(fn) },
-      onButtonClicked: { addListener: (fn) => notifBtnListeners.push(fn) },
+      onButtonClicked: {
+        addListener: (fn) => {
+          notifBtnListenerRegistered = true;
+          notifBtnListeners.push(fn);
+        },
+      },
       onClosed: { addListener: (fn) => notifClosedListeners.push(fn) },
     },
     alarms: {
@@ -316,6 +322,7 @@ function createHarness(
     notifications,
     clearedNotifs,
     toolbar,
+    hasNotifBtnListener: () => notifBtnListenerRegistered,
     accessLevels,
     alarmState,
     runtimeMessages,
@@ -1731,5 +1738,24 @@ describe("v1.2 Bluesky polling, notifications race, and seenCodes eviction", () 
     await revokedX.triggerAlarm();
     assert.deepEqual(revokedX.reloadedTabs, []);
     assert.equal(revokedX.sessionStore.watchedTabId, 1);
+
+    // 6. Firefox skips notifications.onButtonClicked registration; isExtensionPage keeps strict !sender.tab.
+    const ffCheck = createHarness(
+      {
+        settings: { enabled: true, targetPrefix: "claude.ai/referral/" },
+        history: [{ key: "k1", token: "FfTab1", url: "https://claude.ai/referral/FfTab1", opened: false }],
+      },
+      { watchedTabId: 1 },
+      [{ id: 1, url: WATCHED_URL }],
+      { firefox: true }
+    );
+    assert.equal(ffCheck.hasNotifBtnListener(), false);
+    const ffTabState = await ffCheck.sendMessage(
+      { type: "GET_STATE" },
+      { id: EXT_ID, url: `moz-extension://${EXT_ID}/src/popup.html`, tab: { id: 50, url: `moz-extension://${EXT_ID}/src/popup.html` } }
+    );
+    assert.equal("history" in ffTabState, false);
+    const chCheck = createHarness();
+    assert.equal(chCheck.hasNotifBtnListener(), true);
   });
 });

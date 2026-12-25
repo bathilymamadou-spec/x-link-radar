@@ -1389,27 +1389,33 @@ chrome.notifications.onClicked.addListener(async (notifId) => {
   }
 });
 
-chrome.notifications.onButtonClicked.addListener(async (notifId, buttonIndex) => {
-  try {
-    const entry = await popNotificationTarget(notifId, true);
-    if (entry) {
-      let targetUrl = entry.url;
-      if (buttonIndex === 1) {
-        const safePost = Sources.sanitizePostUrl(
-          entry.postUrl || entry.tweetUrl || "",
-          entry.source || "x",
-          Lib
-        );
-        targetUrl = safePost.postUrl || entry.url;
+if (
+  !IS_FIREFOX &&
+  chrome.notifications?.onButtonClicked &&
+  typeof chrome.notifications.onButtonClicked.addListener === "function"
+) {
+  chrome.notifications.onButtonClicked.addListener(async (notifId, buttonIndex) => {
+    try {
+      const entry = await popNotificationTarget(notifId, true);
+      if (entry) {
+        let targetUrl = entry.url;
+        if (buttonIndex === 1) {
+          const safePost = Sources.sanitizePostUrl(
+            entry.postUrl || entry.tweetUrl || "",
+            entry.source || "x",
+            Lib
+          );
+          targetUrl = safePost.postUrl || entry.url;
+        }
+        if (targetUrl === entry.url) await markOpened(entry.key);
+        if (targetUrl) await openTab(targetUrl, true, false);
       }
-      if (targetUrl === entry.url) await markOpened(entry.key);
-      if (targetUrl) await openTab(targetUrl, true, false);
+      await chrome.notifications.clear(notifId);
+    } catch {
+      // Ignore notification button errors.
     }
-    await chrome.notifications.clear(notifId);
-  } catch {
-    // Ignore notification button errors.
-  }
-});
+  });
+}
 
 chrome.notifications.onClosed.addListener(() => {
   // Do not delete immediately — onClosed can race ahead of onClicked on Linux/Firefox.
