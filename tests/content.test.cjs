@@ -344,6 +344,7 @@ function createContentHarness({
   const windowListeners = new Map();
   const reloadCalls = [];
   let mutationCallback = null;
+  const observerLog = { observeCalls: [], disconnectCount: 0, connected: false, target: null };
 
   const parsedLocation = new URL(url);
   const location = {
@@ -381,8 +382,16 @@ function createContentHarness({
     constructor(cb) {
       mutationCallback = cb;
     }
-    observe() {}
-    disconnect() {}
+    observe(target) {
+      observerLog.observeCalls.push(target);
+      observerLog.connected = true;
+      observerLog.target = target;
+    }
+    disconnect() {
+      observerLog.disconnectCount++;
+      observerLog.connected = false;
+      observerLog.target = null;
+    }
   }
 
   function scheduleTimer(fn, delay, interval) {
@@ -511,9 +520,16 @@ function createContentHarness({
     return dom.body.querySelector("#x-link-radar-hud");
   }
 
-  async function emitRuntime(msg) {
-    for (const fn of runtimeListeners) fn(msg);
+  async function emitRuntime(msg, sender = {}) {
+    let response;
+    let responded = false;
+    const sendResponse = (res) => {
+      responded = true;
+      response = res;
+    };
+    for (const fn of runtimeListeners) fn(msg, sender, sendResponse);
     await flushMicrotasks();
+    return { responded, response };
   }
 
   async function emitWindowMessage(data) {
@@ -545,6 +561,7 @@ function createContentHarness({
     emitRuntime,
     emitWindowMessage,
     notifyDomAdded,
+    observerLog,
     now: () => clock,
     setStateResponse: (s) => {
       stateResponse = s;
@@ -562,15 +579,18 @@ function createMainHookHarness() {
   class FakeXHR {
     constructor() {
       this._listeners = new Map();
+      this.listenerOptions = [];
       this.status = 200;
       this.responseType = "";
       this.response = null;
       this.responseText = "";
       xhrInstances.push(this);
     }
-    addEventListener(type, fn) {
+    addEventListener(type, fn, options) {
       if (!this._listeners.has(type)) this._listeners.set(type, []);
-      this._listeners.get(type).push(fn);
+      const once = Boolean(options && typeof options === "object" && options.once);
+      this.listenerOptions.push({ type, once });
+      this._listeners.get(type).push({ fn, once });
     }
     getResponseHeader() {
       return null;
@@ -581,7 +601,13 @@ function createMainHookHarness() {
     }
     send() {}
     emitLoad() {
-      for (const fn of this._listeners.get("load") || []) fn.call(this);
+      const list = this._listeners.get("load") || [];
+      const remaining = [];
+      for (const entry of list) {
+        entry.fn.call(this);
+        if (!entry.once) remaining.push(entry);
+      }
+      this._listeners.set("load", remaining);
     }
   }
 
@@ -618,10 +644,18 @@ function createMainHookHarness() {
   vm.runInContext(GRAPHQL_SRC, context, { filename: "graphql-parser.js" });
   vm.runInContext(MAIN_HOOK_SRC, context, { filename: "main-hook.js" });
 
+  const emitWindowMessage = (data) => {
+    for (const fn of windowListeners.get("message") || []) {
+      fn({ source: windowObj, origin: location.origin, data });
+    }
+  };
+
   return {
     window: windowObj,
+    location,
     posted,
     xhrInstances,
+    emitWindowMessage,
     setFetchHandler(fn) {
       fetchHandler = fn;
     },
@@ -701,8 +735,8 @@ describe("content.js — clickShowNewPostsPill", () => {
     column.append(inArticleBtn, inUserBtn, longLabelBtn, pillBtn);
     const heartbeatsBefore = harness.messagesOfType("HEARTBEAT").length;
 
-    // Next 1.5s tick (at 16.5s) clicks pill once and resets nextReloadAt to ~41.5s.
-    await harness.advance(1500);
+    // Next 2s pill tick (at 16s) clicks pill once and resets nextReloadAt to ~41s.
+    await harness.advance(2000);
     assert.equal(pillBtn.clickedCount, 1);
     assert.equal(inArticleBtn.querySelector("button").clickedCount, 0);
     assert.equal(inUserBtn.querySelector("button").clickedCount, 0);
@@ -716,17 +750,17 @@ describe("content.js — clickShowNewPostsPill", () => {
       `expected reset nextReloadAt >= now+20s, got delta ${lastHb.nextReloadAt - harness.now()}`
     );
 
-    // Debounce: 1.5s later (at 18s, only 1.5s since click) should NOT click again.
-    await harness.advance(1500);
+    // Debounce: 2s later (at 18s, only 2s since click) should NOT click again.
+    await harness.advance(2000);
     assert.equal(pillBtn.clickedCount, 1);
 
-    // After >3s from first click (at 19.5s), clicking is allowed again.
-    await harness.advance(1500);
+    // After >3s from first click (at 20s), clicking is allowed again.
+    await harness.advance(2000);
     assert.equal(pillBtn.clickedCount, 2);
 
     // Remove pill and pass original 25s mark — reload must NOT have fired!
     column.replaceChildren();
-    await harness.advance(7500);
+    await harness.advance(7000);
     assert.equal(harness.reloadCalls.length, 0);
   });
 });
@@ -765,19 +799,32 @@ describe("content.js — detectLoginWall & AUTH_REQUIRED", () => {
     assert.equal(harness.reloadCalls.length, 0);
   });
 
-  it("detects login pathname (including SPA redirect) and keeps HUD visible with 'Sign in to X'", async () => {
+  it("detects login pathname (including SPA redirect after grace period) and shows 'Pause' button", async () => {
     const harness = createContentHarness({ url: SEARCH_URL, readyState: "complete" });
     await harness.flushMicrotasks();
 
     // Advance past 3s boot delay, then SPA-navigate to /i/flow/login.
     await harness.advance(3500);
     harness.location.href = "https://x.com/i/flow/login";
-    await harness.advance(1000);
+    // During the 3s SPA grace period, detectLoginWall must hold off.
+    await harness.advance(2000);
+    assert.equal(harness.messagesOfType("REPORT_AUTH_REQUIRED").length, 0);
 
+    // After >3s post-navigation (next 3s tick at t=9s), login wall triggers and HUD button reads "Pause".
+    await harness.advance(3500);
     assert.equal(harness.messagesOfType("REPORT_AUTH_REQUIRED").length, 1);
     const host = harness.getHudHost();
     assert.equal(host.style.display, "block");
-    assert.equal(harness.getHudShadow().querySelector(".status").textContent, "Sign in to X");
+    const shadow = harness.getHudShadow();
+    assert.equal(shadow.querySelector(".status").textContent, "Sign in to X");
+    const toggleBtn = shadow.querySelector(".toggle");
+    assert.equal(toggleBtn.textContent, "Pause");
+    assert.equal(toggleBtn.classList.contains("go"), false);
+    toggleBtn.dispatchEvent({ type: "click", isTrusted: true });
+    await harness.flushMicrotasks();
+    const toggles = harness.messagesOfType("TOGGLE_ENABLED");
+    assert.equal(toggles.length, 1);
+    assert.equal(toggles[0].enabled, false);
     assert.equal(harness.reloadCalls.length, 0);
   });
 
@@ -1290,30 +1337,18 @@ describe("content.js — GraphQL/DOM snippets, queryFilter, toast, and HUD guard
     assert.equal(shadow.querySelector(".prefix").textContent, "luma.com/");
     assert.equal(shadow.querySelector(".new").textContent.includes("SECRET SNIPPET"), false);
 
-    // Fallback when matchedPrefix is omitted (query-param URL too).
+    // Fallback when matchedPrefix is omitted uses settings.targetPrefix.
     await harness.emitRuntime({
       type: "NEW_MATCH",
       sessionHits: 2,
       item: {
-        key: "partiful.com/e/abc999",
+        key: "testflight.apple.com/join/abc999",
         token: "abc999",
-        url: "https://partiful.com/e/abc999",
+        url: "https://testflight.apple.com/join/abc999",
         opened: false,
       },
     });
-    assert.equal(shadow.querySelector(".prefix").textContent, "partiful.com/e/");
-
-    await harness.emitRuntime({
-      type: "NEW_MATCH",
-      sessionHits: 3,
-      item: {
-        key: "example.com/invite?code=XYZ999",
-        token: "XYZ999",
-        url: "https://example.com/invite?code=XYZ999",
-        opened: false,
-      },
-    });
-    assert.equal(shadow.querySelector(".prefix").textContent, "example.com/invite?code=");
+    assert.equal(shadow.querySelector(".prefix").textContent, "testflight.apple.com/join/");
 
     // Untrusted click on toast link must NOT send MARK_OPENED.
     const toastLink = shadow.querySelector(".new a");
@@ -1519,5 +1554,374 @@ describe("main-hook.js — error handling and AUTH_REQUIRED", () => {
     xhr403Other.emitLoad();
     assert.equal(harness.posted[2].data.type, "SEARCH_FAILED");
     assert.equal(harness.posted[2].data.status, 403);
+  });
+
+  it("reports SEARCH_FAILED 403 when response.clone() throws synchronously", async () => {
+    const harness = createMainHookHarness();
+    const apiUrl = "https://x.com/i/api/graphql/abc/SearchTimeline?variables=%7B%7D";
+    harness.setFetchHandler(async () => ({
+      status: 403,
+      ok: false,
+      headers: { get: () => null },
+      clone() {
+        throw new Error("body already used");
+      },
+    }));
+    await harness.window.fetch(apiUrl);
+    await flushMicrotasks();
+    assert.equal(harness.posted.length, 1);
+    assert.equal(harness.posted[0].data.type, "SEARCH_FAILED");
+    assert.equal(harness.posted[0].data.status, 403);
+  });
+
+  it("emits AUTH_REQUIRED on HTTP 200 GraphQL auth error payload (fetch & XHR)", async () => {
+    const harness = createMainHookHarness();
+    const apiUrl = "https://x.com/i/api/graphql/abc/SearchTimeline?variables=%7B%7D";
+    harness.setFetchHandler(async () => ({
+      status: 200,
+      ok: true,
+      headers: { get: () => null },
+      clone: () => ({ json: async () => ({ errors: [{ code: 32, message: "Could not authenticate you" }] }) }),
+    }));
+    await harness.window.fetch(apiUrl);
+    await flushMicrotasks();
+    assert.equal(harness.posted.length, 1);
+    assert.equal(harness.posted[0].data.type, "AUTH_REQUIRED");
+    assert.equal(harness.posted[0].data.status, 200);
+
+    const xhr = new harness.window.XMLHttpRequest();
+    xhr.open("GET", apiUrl);
+    xhr.send();
+    xhr.status = 200;
+    xhr.responseType = "json";
+    xhr.response = { errors: [{ code: 89, message: "Invalid or expired token" }] };
+    xhr.emitLoad();
+    assert.equal(harness.posted.length, 2);
+    assert.equal(harness.posted[1].data.type, "AUTH_REQUIRED");
+    assert.equal(harness.posted[1].data.status, 200);
+  });
+
+  it("registers XHR load listener with { once: true }", () => {
+    const harness = createMainHookHarness();
+    const apiUrl = "https://x.com/i/api/graphql/abc/SearchTimeline?variables=%7B%7D";
+    const xhr = new harness.window.XMLHttpRequest();
+    xhr.open("GET", apiUrl);
+    xhr.send();
+    const loadOpt = xhr.listenerOptions.find((e) => e.type === "load");
+    assert.deepEqual(loadOpt, { type: "load", once: true });
+
+    xhr.status = 500;
+    xhr.emitLoad();
+    xhr.emitLoad();
+    assert.equal(harness.posted.length, 1);
+    assert.equal(harness.posted[0].data.type, "SEARCH_FAILED");
+  });
+
+  it("tags recentBatches with location.href and only replays batches matching current URL on READY", async () => {
+    const harness = createMainHookHarness();
+    const apiUrl = "https://x.com/i/api/graphql/abc/SearchTimeline?variables=%7B%7D";
+    const pageA = "https://x.com/search?q=testflight.apple.com%2Fjoin%2F&f=live";
+    const pageB = "https://x.com/search?q=claude.ai%2Freferral%2F&f=live";
+    harness.location.href = pageA;
+
+    const payloadA = {
+      data: {
+        search_by_raw_query: {
+          search_timeline: {
+            timeline: {
+              instructions: [
+                {
+                  type: "TimelineAddEntries",
+                  entries: [
+                    {
+                      entryId: "tweet-1",
+                      content: {
+                        itemContent: {
+                          tweet_results: {
+                            result: {
+                              rest_id: "123456",
+                              legacy: {
+                                full_text: "https://testflight.apple.com/join/UrlTag12",
+                                created_at: "Thu Dec 24 23:59:00 +0000 2026",
+                                entities: { urls: [] },
+                              },
+                            },
+                          },
+                        },
+                      },
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+      },
+    };
+    harness.setFetchHandler(async () => ({
+      status: 200,
+      ok: true,
+      headers: { get: () => null },
+      clone: () => ({ json: async () => payloadA }),
+    }));
+    await harness.window.fetch(apiUrl);
+    await flushMicrotasks();
+    assert.equal(harness.posted.some((p) => p.data.type === "TIMELINE_DATA" && !p.data.replay), true);
+
+    // Navigate to pageB and send READY: pageA batch must NOT replay.
+    harness.posted.length = 0;
+    harness.location.href = pageB;
+    harness.emitWindowMessage({ source: "XLR_CONTENT", type: "READY" });
+    assert.equal(
+      harness.posted.some((p) => p.data.type === "TIMELINE_DATA" && p.data.replay && p.data.tweets.length > 0),
+      false
+    );
+
+    // Navigate back to pageA and send READY: pageA batch DOES replay.
+    harness.posted.length = 0;
+    harness.location.href = pageA;
+    harness.emitWindowMessage({ source: "XLR_CONTENT", type: "READY" });
+    assert.equal(
+      harness.posted.some((p) => p.data.type === "TIMELINE_DATA" && p.data.replay && p.data.tweets.length > 0),
+      true
+    );
+  });
+});
+
+describe("content.js — Wave B2 fixes (PING, sources.x, CLEAR_RATE_LIMIT, entities, observer)", () => {
+  it("responds { ok: true } to PING messages", async () => {
+    const harness = createContentHarness();
+    await harness.flushMicrotasks();
+    const res = await harness.emitRuntime({ type: "PING" });
+    assert.equal(res.responded, true);
+    assert.deepEqual({ ...res.response }, { ok: true });
+  });
+
+  it("gates watching, claiming, polling, reloads, and auth reports when sources.x is false", async () => {
+    const harness = createContentHarness({
+      initialState: {
+        settings: {
+          enabled: true,
+          targetPrefix: "testflight.apple.com/join/",
+          aliasPrefixes: [],
+          queryFilter: "",
+          intervalSec: 20,
+          maxAgeSec: 120,
+          sources: { x: false, bluesky: true },
+        },
+        isWatchedTab: true,
+        sessionHits: 0,
+        rateLimitedUntil: 0,
+        authRequired: false,
+      },
+    });
+    await harness.flushMicrotasks();
+    assert.equal(harness.observerLog.connected, false);
+    assert.equal(harness.messagesOfType("CLAIM_WATCHER").length, 0);
+
+    await harness.emitWindowMessage({
+      source: "XLR_MAIN_HOOK",
+      type: "TIMELINE_DATA",
+      tweets: [
+        {
+          tweetUrl: "https://x.com/alice/status/9001",
+          publishedAt: harness.now() - 1000,
+          text: "https://testflight.apple.com/join/NoXSrc12",
+          urls: [{ expandedUrl: "https://testflight.apple.com/join/NoXSrc12" }],
+        },
+      ],
+    });
+    await harness.advance(30000);
+    assert.equal(harness.messagesOfType("CANDIDATE_FOUND").length, 0);
+    assert.equal(harness.messagesOfType("CLAIM_WATCHER").length, 0);
+    assert.equal(harness.reloadCalls.length, 0);
+  });
+
+  it("awaits CLEAR_RATE_LIMIT before window.location.reload() and prevents double reloads", async () => {
+    let clearCalled = 0;
+    const order = [];
+    const customHarness = createContentHarness({
+      initialState: {
+        settings: {
+          enabled: true,
+          targetPrefix: "testflight.apple.com/join/",
+          aliasPrefixes: [],
+          queryFilter: "",
+          intervalSec: 25,
+          maxAgeSec: 120,
+          sources: { x: true, bluesky: false },
+        },
+        isWatchedTab: true,
+        sessionHits: 0,
+        rateLimitedUntil: Date.parse("2026-12-25T00:00:02Z"),
+        authRequired: false,
+      },
+    });
+    const origSend = customHarness.context.chrome.runtime.sendMessage;
+    let pendingCb = null;
+    customHarness.context.chrome.runtime.sendMessage = (payload, cb) => {
+      if (payload.type === "CLEAR_RATE_LIMIT") {
+        clearCalled++;
+        order.push("clear_sent");
+        pendingCb = () => {
+          order.push("clear_resolved");
+          cb({ ok: true });
+        };
+        return;
+      }
+      origSend(payload, cb);
+    };
+    const origReload2 = customHarness.location.reload;
+    customHarness.location.reload = () => {
+      order.push("reload");
+      origReload2();
+    };
+
+    await customHarness.flushMicrotasks();
+    // Advance past rateLimitedUntil (2s) and another tick while CLEAR_RATE_LIMIT is still pending.
+    await customHarness.advance(4000);
+    assert.equal(clearCalled, 1);
+    assert.equal(customHarness.reloadCalls.length, 0);
+    assert.deepEqual(order, ["clear_sent"]);
+
+    // Now resolve CLEAR_RATE_LIMIT -> reload runs exactly once after it.
+    pendingCb();
+    await customHarness.flushMicrotasks();
+    assert.deepEqual(order, ["clear_sent", "clear_resolved", "reload"]);
+    assert.equal(customHarness.reloadCalls.length, 1);
+  });
+
+  it("decodes HTML entities on GraphQL tweet.text before Lib.matchesTextFilter", async () => {
+    const harness = createContentHarness({
+      initialState: {
+        settings: {
+          enabled: true,
+          targetPrefix: "testflight.apple.com/join/",
+          aliasPrefixes: [],
+          queryFilter: "Q&A",
+          intervalSec: 25,
+          maxAgeSec: 120,
+          sources: { x: true, bluesky: false },
+        },
+        isWatchedTab: true,
+        sessionHits: 0,
+        rateLimitedUntil: 0,
+        authRequired: false,
+      },
+    });
+    await harness.flushMicrotasks();
+    await harness.emitWindowMessage({
+      source: "XLR_MAIN_HOOK",
+      type: "TIMELINE_DATA",
+      tweets: [
+        {
+          tweetUrl: "https://x.com/alice/status/7777",
+          publishedAt: harness.now() - 1000,
+          text: "Live Q&amp;A beta https://testflight.apple.com/join/QaBeta12",
+          urls: [{ expandedUrl: "https://testflight.apple.com/join/QaBeta12" }],
+        },
+      ],
+    });
+    const found = harness.messagesOfType("CANDIDATE_FOUND");
+    assert.equal(found.length, 1);
+    assert.equal(found[0].token, "QaBeta12");
+    assert.equal(found[0].snippet, "Live Q&A beta");
+  });
+
+  it("attaches MutationObserver only when active, prefers primaryColumn, and ignores trivial nested mutations", async () => {
+    const harness = createContentHarness({
+      initialState: {
+        settings: {
+          enabled: false,
+          targetPrefix: "testflight.apple.com/join/",
+          aliasPrefixes: [],
+          queryFilter: "",
+          intervalSec: 25,
+          maxAgeSec: 120,
+          sources: { x: true, bluesky: false },
+        },
+        isWatchedTab: false,
+        sessionHits: 0,
+        rateLimitedUntil: 0,
+        authRequired: false,
+      },
+    });
+    const { h } = harness.dom;
+    await harness.flushMicrotasks();
+    assert.equal(harness.observerLog.connected, false);
+
+    const col = h("div", { "data-testid": "primaryColumn" });
+    harness.dom.body.appendChild(col);
+
+    // Activate: observer attaches to primaryColumn.
+    await harness.emitRuntime({
+      type: "STATE_UPDATED",
+      state: {
+        settings: {
+          enabled: true,
+          targetPrefix: "testflight.apple.com/join/",
+          aliasPrefixes: [],
+          queryFilter: "",
+          intervalSec: 25,
+          maxAgeSec: 120,
+          sources: { x: true, bluesky: false },
+        },
+        isWatchedTab: true,
+      },
+    });
+    assert.equal(harness.observerLog.connected, true);
+    assert.equal(harness.observerLog.target, col);
+
+    // Add and scan an article, then clear sentKeys via new article check? Track CANDIDATE_FOUND via SEEN_CLEARED?
+    // Even simpler: add a tweet whose link is found, pause/unpause? No — check that adding a trivial <span> counter
+    // does NOT re-scan/re-queue the already-scanned article even after swapping tcoMap? Actually check by seeing
+    // domScanTimer doesn't emit duplicate work when we simulate a late span vs a real tweetText block.
+    const art = makeTweetArticle(harness.dom, {
+      outerTime: new Date(harness.now() - 2000).toISOString(),
+      outerAuthor: "mona",
+      outerId: "8888",
+      outerTextNodes: ["Hello beta"],
+      outerLinks: ["https://testflight.apple.com/join/Triv1234"],
+    });
+    col.appendChild(art);
+    await harness.notifyDomAdded([art]);
+    await harness.advance(300);
+    assert.equal(harness.messagesOfType("CANDIDATE_FOUND").length, 1);
+
+    // Append an un-notified link inside the already-scanned article, then fire a trivial <span> mutation.
+    // Because scannedArticles is NOT cleared on trivial mutations, the un-notified link must NOT be discovered yet.
+    const silentAnchor = h("a", { href: "https://testflight.apple.com/join/Wait5678" }, "link");
+    art.appendChild(silentAnchor);
+    const likeSpan = h("span", {}, "42");
+    art.appendChild(likeSpan);
+    await harness.notifyDomAdded([likeSpan]);
+    await harness.advance(300);
+    assert.equal(harness.messagesOfType("CANDIDATE_FOUND").length, 1);
+
+    // Now notify with a real [data-testid="tweetText"] block -> MUST re-queue & scan!
+    const newText = h("div", { "data-testid": "tweetText" }, "testflight.apple.com/join/Real5678");
+    art.appendChild(newText);
+    await harness.notifyDomAdded([newText]);
+    await harness.advance(300);
+    assert.equal(harness.messagesOfType("CANDIDATE_FOUND").length, 3);
+
+    // Deactivate: observer disconnects immediately.
+    await harness.emitRuntime({
+      type: "STATE_UPDATED",
+      state: {
+        settings: {
+          enabled: false,
+          targetPrefix: "testflight.apple.com/join/",
+          aliasPrefixes: [],
+          queryFilter: "",
+          intervalSec: 25,
+          maxAgeSec: 120,
+          sources: { x: true, bluesky: false },
+        },
+        isWatchedTab: false,
+      },
+    });
+    assert.equal(harness.observerLog.connected, false);
+    assert.ok(harness.observerLog.disconnectCount >= 1);
   });
 });
