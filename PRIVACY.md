@@ -2,33 +2,29 @@
 
 _Effective date: December 25, 2026 · Applies to X Link Radar v1.2.0_
 
-**Short version:** No developer server. No analytics. No tracking. No ads. Everything stays in your browser unless you explicitly turn on optional Bluesky watching.
+**Short version:** 100% local. No developer server. No analytics. No tracking. No ads. Extension pages make **zero outbound network requests** (`default-src 'none'`), and Firefox manifests explicitly declare `data_collection_permissions: { required: ["none"] }`.
 
 ## What stays on your computer
 
 X Link Radar stores the following locally using your browser's extension storage (`chrome.storage.local` / `browser.storage.local`):
 
-- **Settings and preferences:** your watched link prefix, optional keyword/`from:` filter, check interval, freshness window, alert toggles (open, background tab, sound, notification), pause-after-open and quote-ignore options, and rate-limit cooldown state.
+- **Settings and preferences:** your watched link prefix, remembered filters per link prefix (keywords, phrases, exclusions, `from:@handle`, `lang:xx`), check interval, freshness window, alert toggles (open, background tab, sound, notification), pause-after-open and quote-ignore options, and rate-limit cooldown state.
 - **Seen links:** identifiers of links the extension has already handled so the same link is not opened twice. Clicking **Forget** clears this list.
 - **Recent history:** the last **50** matched links along with their post metadata and short text snippets so you can inspect context before clicking. Clicking **Clear** deletes this history.
 
-None of this data is sent to the developer or any third party.
+None of this data ever leaves your device.
+
+## Network isolation & Content Security Policy
+
+- Extension pages (the popup, background script/service worker, and Chrome offscreen audio page) run under a strict Content Security Policy:
+  `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'`
+- No `connect-src` is granted, so extension pages cannot make outbound network requests to any server.
+- In Firefox, the manifest declares `browser_specific_settings.gecko.data_collection_permissions: { required: ["none"] }`, confirming no personal or telemetry data is collected or transmitted.
 
 ## X (Twitter) session and permissions
 
 - X Link Radar requests host access to `https://x.com/*` and `https://twitter.com/*` strictly to read search results on X tabs opened for watching and display a small corner status bar when watching is active.
 - Your X login session stays strictly between your browser and X. The extension never reads, stores, or transmits your credentials or cookies, never accesses unrelated tabs, and never modifies or posts content on your behalf.
-
-## Optional Bluesky watching (off by default)
-
-- Bluesky watching is **disabled by default**.
-- Access to `https://api.bsky.app/*` is declared as an **optional host permission** and is requested only when you explicitly enable Bluesky. In addition, the extension's Content Security Policy (`connect-src https://api.bsky.app`) restricts outbound network requests from extension pages strictly to `https://api.bsky.app`.
-- When enabled, your browser sends **only your watched link prefix and optional filter** directly to Bluesky's public search API (`api.bsky.app`). No Bluesky account or password is used, and no traffic passes through any developer server.
-- Turning Bluesky off stops all requests immediately.
-
-## Local TestFlight QR code generation
-
-When you display a QR code for a matched TestFlight link to open a beta on your phone, the QR code is generated **100% locally** inside the extension popup as an inline SVG. No link is sent to any external QR service.
 
 ## Page-world script boundary (`world: "MAIN"`)
 
@@ -41,7 +37,7 @@ Two small read-only scripts (`src/lib/graphql-parser.js` and `src/main-hook.js`)
 
 ## Trademarks
 
-X Link Radar is an independent open-source project and is not affiliated with or endorsed by X Corp., Bluesky, Apple, Anthropic, Google, Luma, Partiful, or Discord.
+X Link Radar is an independent open-source project and is not affiliated with or endorsed by X Corp., Apple, Anthropic, Google, Luma, Partiful, or Discord.
 
 ## Contact and source code
 
