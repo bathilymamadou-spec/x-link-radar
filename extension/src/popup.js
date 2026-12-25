@@ -27,7 +27,7 @@ const enqueueAction = Lib.createSerialQueue();
 let currentState = null, hasXAccess = false, feedbackTimer = null;
 let choosingOther = false, usingKeyboard = false, filterEditorOpen = false;
 let suggestedPrefix = "", lastPollAt = 0, cycle = { endsAt: 0, totalSec: 1 };
-let shownHistory = "", shownPresetMenu = "";
+let shownHistory = "", shownPresetMenu = null;
 
 const setText = (el, text) => { if (el.textContent !== text) el.textContent = text; };
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -137,14 +137,18 @@ const prefixProblem = (raw) =>
 
 function resolvePrefixInput(raw, keepAsTyped = false) {
   const cleaned = Lib.normalizeTargetPrefix(raw);
+  const cleanedLower = cleaned.toLowerCase();
   const fullUrl = `https://${raw.replace(/^https?:\/\//i, "")}`;
-  const preset = Lib.PRESETS.find((p) => {
-    const pAliases = Array.isArray(p.aliases) ? p.aliases : [];
-    return (
-      Lib.matchTargetUrl(fullUrl, p.prefix, { aliasPrefixes: pAliases }) ||
-      (cleaned && (p.prefix.startsWith(cleaned) || pAliases.some((a) => a.startsWith(cleaned))))
-    );
-  }) || null;
+  const preset =
+    (cleaned && Lib.getPresetByPrefix(cleaned)) ||
+    Lib.PRESETS.find((p) => {
+      const pAliases = Array.isArray(p.aliases) ? p.aliases : [];
+      return (
+        Lib.matchTargetUrl(fullUrl, p.prefix, { aliasPrefixes: pAliases }) ||
+        (cleanedLower && (p.prefix.startsWith(cleanedLower) || pAliases.some((a) => a.startsWith(cleanedLower))))
+      );
+    }) ||
+    null;
   const normalized = preset ? preset.prefix : cleaned;
   const shorter = preset || keepAsTyped === true ? "" : Lib.withoutCode(raw);
   return { cleaned, preset, normalized, shorter, ready: Boolean(normalized) && !shorter };
@@ -219,12 +223,15 @@ async function commitFilterEditorUnlocked({ showSavedFeedback = true, restoreFoc
   return true;
 }
 
+const hasUnsavedFilterDraft = (cur) => filterEditorOpen && els.filterInput.value.trim() !== cur.queryFilter;
+
 async function choosePreset(preset) {
   choosingOther = false;
   suggest("");
   setPrefixError("");
-  if (filterEditorOpen) closeFilterEditor();
   const cur = settingsOf(currentState);
+  const keepDraft = hasUnsavedFilterDraft(cur);
+  if (filterEditorOpen && !keepDraft) closeFilterEditor();
   const wasActive = isActiveView(currentState);
   const prefixChanged = cur.targetPrefix !== preset.prefix;
   const remembered = prefixChanged ? getRememberedFilter(preset.prefix) : cur.queryFilter;
@@ -232,16 +239,16 @@ async function choosePreset(preset) {
     targetPrefix: preset.prefix,
     aliasPrefixes: Array.isArray(preset.aliases) ? [...preset.aliases] : [],
     queryFilter: remembered,
-    ...(preset.defaults || {}),
+    ...(prefixChanged || !matchingPreset(cur) ? preset.defaults || {} : {}),
   };
   const ok = await updateSettings(patch);
   if (ok) {
     setPrefixValue(preset.prefix);
-    const notifyOnly = Boolean(preset.defaults && preset.defaults.autoOpen === false);
+    const notifyOnly = Boolean(patch.autoOpen === false && preset.defaults && preset.defaults.autoOpen === false);
     const base = wasActive
       ? `Now watching ${preset.label}${notifyOnly ? " (notify only)" : " links"}.`
       : `Set to ${preset.label}${notifyOnly ? " (notify only)." : ". Paused."}`;
-    showFeedback(`${base}${prefixChanged && remembered ? " Restored saved filter." : ""}`);
+    showFeedback(`${base}${prefixChanged && remembered && !keepDraft ? " Restored saved filter." : ""}`);
   }
   return ok;
 }
@@ -558,8 +565,9 @@ async function commitTargetPrefixUnlocked(keepAsTyped = false) {
   const patch = { targetPrefix: normalized, aliasPrefixes: nextAliases };
   let notifyOnlyDefault = false, restoredFilter = "";
 
+  const keepDraft = hasUnsavedFilterDraft(cur);
   if (prefixChanged) {
-    if (filterEditorOpen) closeFilterEditor();
+    if (filterEditorOpen && !keepDraft) closeFilterEditor();
     restoredFilter = getRememberedFilter(normalized);
     patch.queryFilter = restoredFilter;
     if (preset) {
@@ -576,7 +584,7 @@ async function commitTargetPrefixUnlocked(keepAsTyped = false) {
     const base = notifyOnlyDefault
       ? (wasActive ? "Updated (notify only)." : "Saved (notify only).")
       : (wasActive ? "Updated. Watching new link." : "Saved. Paused.");
-    showFeedback(`${base}${restoredFilter ? " Restored saved filter." : ""}`);
+    showFeedback(`${base}${restoredFilter && !keepDraft ? " Restored saved filter." : ""}`);
   }
   return ok;
 }
@@ -595,7 +603,7 @@ async function toggleWatchingUnlocked(forceEnable = null) {
   }
   const next = await send({ type: "TOGGLE_ENABLED", enabled: nextEnabled });
   if (!next || next.ok === false) {
-    const err = next && (next.reason === "permission_required" || next.reason === "no_access")
+    const err = next && next.reason === "no_access"
       ? "Allow X access first."
       : nextEnabled ? "Could not start." : "Could not pause.";
     return showFeedback(err, true);

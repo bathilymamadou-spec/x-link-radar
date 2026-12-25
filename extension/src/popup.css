@@ -52,7 +52,7 @@ html,
 body {
   width: 22.5rem;
   max-width: 22.5rem;
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 body {
@@ -68,6 +68,8 @@ main {
   width: 22.5rem;
   contain: inline-size;
 }
+
+main:has(#presetMenu:not([hidden])) { min-height: 21rem; }
 
 [hidden] { display: none !important; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

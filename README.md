@@ -31,7 +31,7 @@ Short links like `bit.ly`, `t.co`, and `forms.gle` don't work by design — you 
 
 Available right under the link address bar — even on first run — and automatically **remembered per link prefix**:
 
-- **Commas mean OR:** `Montreal, Paris` matches posts mentioning either city.
+- **Commas mean OR:** `San Francisco, New York` matches posts mentioning either city. Combine OR choices with exclusions or authors using parentheses like `(Paris, SF) -crypto` or `(Paris, SF) from:@host`.
 - **Spaces mean AND:** `iOS camera` requires both words.
 - **Accent-insensitive:** `Montreal` matches `Montréal` (and `cafe` matches `café`).
 - **Exclude words with `-`:** `AI -crypto -nft` skips posts containing `crypto` or `nft`.
@@ -92,7 +92,7 @@ The gecko is green with its eye open while it's watching, grey and asleep when i
 <details>
 <summary>FAQ &amp; settings tips</summary>
 
-- **It skips links I can see on the page.** Only posts from the last 2 minutes count by default, because older links are usually taken. You can change **Skip posts older than** in Settings.
+- **It skips links I can see on the page.** By default, posts older than 2 minutes (Claude Pass), 10 minutes (TestFlight), or 1 hour (Luma Events) are skipped, because older links are usually taken. You can change **Skip posts older than** in Settings.
 - **It says "Waiting for X".** X limits how often you can search. The extension slows down ahead of limits, waits if throttled, and carries on by itself.
 - **Pause after opening a link.** Great for one-shot drops like Claude Pass where catching one link is enough.
 - **Open in background tab.** Opens matched links without stealing focus from what you're doing.

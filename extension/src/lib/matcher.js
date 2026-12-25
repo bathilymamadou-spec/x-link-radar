@@ -408,7 +408,8 @@
       items.push({ kind: "term", negated, value: body, raw: `${negated ? "-" : ""}${body}` });
     }
 
-    // Precedence: unquoted comma-OR binds tighter than space-AND, which binds tighter than explicit OR.
+    // Precedence: space-AND binds tighter than comma-OR and explicit OR.
+    // "San Francisco, New York" -> "San Francisco OR New York"; "(Paris, SF) -crypto" -> "(Paris OR SF) -crypto".
     let pos = 0;
     const unwrap = (list) => (list.length === 1 && list[0].kind === "group" ? list[0].node : { type: "and", items: list });
     const parseAtom = (inParens) => {
@@ -420,47 +421,36 @@
       const sub = parseOrExpr(true);
       return sub.ok ? { ok: true, item: { kind: "group", node: sub.node } } : sub;
     };
-    const parseCommaOr = (inParens) => {
-      const first = parseAtom(inParens);
-      if (!first) return { ok: false, error: "Misplaced separator in filter." };
-      if (!first.ok) return first;
-      const branches = [[first.item]];
-      while (pos < items.length && items[pos].kind === ",") {
-        pos++;
-        const next = parseAtom(inParens);
-        if (!next) return { ok: false, error: "Dangling comma in filter." };
-        if (!next.ok) return next;
-        branches.push([next.item]);
-      }
-      return { ok: true, item: branches.length === 1 ? first.item : { kind: "group", node: { type: "or", branches } } };
-    };
     const parseOrExpr = (isNested) => {
       const branches = [];
-      let current = [], sawOr = false;
+      let current = [], lastSep = "";
+      const danglingErr = () => (lastSep === "," ? "Dangling comma in filter." : "Dangling 'OR' in filter.");
       while (pos < items.length) {
         const it = items[pos];
         if (it.kind === ")") {
           if (!isNested) return { ok: false, error: "Unbalanced ')' in filter." };
           pos++;
-          if (!current.length) return { ok: false, error: sawOr ? "Dangling 'OR' in filter." : "Empty parentheses in filter." };
+          if (!current.length) return { ok: false, error: lastSep ? danglingErr() : "Empty parentheses in filter." };
           branches.push(current);
           return { ok: true, node: branches.length === 1 ? unwrap(current) : { type: "or", branches } };
         }
-        if (it.kind === "OR") {
-          if (!current.length) return { ok: false, error: "Misplaced 'OR' in filter." };
-          sawOr = true;
+        if (it.kind === "OR" || it.kind === ",") {
+          if (!current.length) {
+            return { ok: false, error: it.kind === "," ? "Misplaced comma in filter." : "Misplaced 'OR' in filter." };
+          }
+          lastSep = it.kind;
           branches.push(current);
           current = [];
           pos++;
           continue;
         }
-        if (it.kind === ",") return { ok: false, error: "Misplaced comma in filter." };
-        const part = parseCommaOr(isNested);
+        const part = parseAtom(isNested);
+        if (!part) return { ok: false, error: "Misplaced separator in filter." };
         if (!part.ok) return part;
         current.push(part.item);
       }
       if (isNested) return { ok: false, error: "Unbalanced '(' in filter." };
-      if (!current.length) return { ok: false, error: "Dangling 'OR' in filter." };
+      if (!current.length) return { ok: false, error: danglingErr() };
       branches.push(current);
       return { ok: true, node: branches.length === 1 ? unwrap(current) : { type: "or", branches } };
     };
@@ -578,7 +568,7 @@
     if (typeof rawUrl !== "string") return null;
     const trimmed = rawUrl.trim();
     if (!trimmed || trimmed.length > MAX_URL_LEN || CONTROL_OR_INVISIBLE_RE.test(trimmed)) return null;
-    if (trimmed.includes("\u2026") || trimmed.includes("...") || trimmed.includes("..") || trimmed.includes("\\") || ENCODED_TRAVERSAL_RE.test(trimmed)) return null;
+    if (trimmed.includes("\u2026") || trimmed.includes("...") || trimmed.includes("..") || trimmed.includes("\\")) return null;
     let end = trimmed.length;
     while (end > 0 && TRAILING_PUNCT.includes(trimmed[end - 1])) end--;
     const cleaned = trimmed.slice(0, end);
@@ -588,7 +578,7 @@
     const sep = afterProto.search(/[/?#]/);
     const auth = sep === -1 ? afterProto : afterProto.slice(0, sep);
     const rawPath = sep === -1 ? "/" : afterProto.slice(sep).split(/[?#]/)[0] || "/";
-    if (!auth || auth.includes("@") || auth.includes(":") || DOT_SEGMENT_RE.test(rawPath)) return null;
+    if (!auth || auth.includes("@") || auth.includes(":") || DOT_SEGMENT_RE.test(rawPath) || ENCODED_TRAVERSAL_RE.test(rawPath)) return null;
     let parsed;
     try { parsed = new URL(cleaned); } catch { return null; }
     if ((parsed.protocol !== "https:" && parsed.protocol !== "http:") || parsed.username || parsed.password || parsed.port) return null;

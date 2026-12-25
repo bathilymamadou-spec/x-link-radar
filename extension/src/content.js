@@ -262,7 +262,7 @@
     if (!dedupKey || sentKeys.has(dedupKey)) return;
     rememberSentKey(dedupKey);
     safeSendMessage({ type: "CANDIDATE_FOUND", ...candidate }).then((res) => {
-      if (!res || ["disabled", "unauthorized", "in_flight"].includes(res.reason)) sentKeys.delete(dedupKey);
+      if (!res || res.reason === "disabled" || res.reason === "unauthorized") sentKeys.delete(dedupKey);
     });
   }
 

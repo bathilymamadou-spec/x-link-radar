@@ -947,6 +947,13 @@ describe("v2 flexible URL matching and security hardening", () => {
       url: "https://example.com/e/AbCd1234",
     });
 
+    assert.equal(
+      Lib.matchTargetUrl("https://claude.ai/referral/AbC12345?u=a%2Fb", "claude.ai/referral/").token,
+      "AbC12345"
+    );
+    assert.equal(Lib.matchTargetUrl("https://claude.ai/referral/..%2Fadmin", "claude.ai/referral/"), null);
+    assert.equal(Lib.matchTargetUrl("https://claude.ai/referral/abc%2Fdef", "claude.ai/referral/"), null);
+
     // Caps extracted matches at 50 per text block.
     const block = Array.from({ length: 75 }, (_, i) => `https://claude.ai/referral/Code${i}Ab`).join(" ");
     assert.equal(Lib.extractTargetUrlsFromText(block, "claude.ai/referral/").length, 50);
@@ -1142,7 +1149,12 @@ describe("v1.2 snippets, text filter, isSafeHttpsUrl, and 13-locale helpers", ()
       value: "Paris OR SF OR AI",
       error: "",
     });
-    assert.deepEqual(Lib.validateQueryFilter("Paris, SF -crypto"), {
+    assert.deepEqual(Lib.validateQueryFilter("San Francisco, New York"), {
+      ok: true,
+      value: "San Francisco OR New York",
+      error: "",
+    });
+    assert.deepEqual(Lib.validateQueryFilter("(Paris, SF) -crypto"), {
       ok: true,
       value: "(Paris OR SF) -crypto",
       error: "",
@@ -1152,8 +1164,14 @@ describe("v1.2 snippets, text filter, isSafeHttpsUrl, and 13-locale helpers", ()
       value: '"Paris, France" OR SF',
       error: "",
     });
+    for (const badComma of [", Paris", "Paris,", "Paris,, SF", "(Paris,)"]) {
+      assert.equal(Lib.validateQueryFilter(badComma).ok, false, badComma);
+    }
+    assert.equal(Lib.matchesTextFilter({ text: "Demo day in San Francisco tonight" }, "San Francisco, New York"), true);
+    assert.equal(Lib.matchesTextFilter({ text: "New York founders meetup" }, "San Francisco, New York"), true);
+    assert.equal(Lib.matchesTextFilter({ text: "San Jose and New Orleans" }, "San Francisco, New York"), false);
     assert.equal(Lib.matchesTextFilter({ text: "meetup in SF tonight" }, "Paris, SF, AI"), true);
-    assert.equal(Lib.matchesTextFilter({ text: "SF crypto drop" }, "Paris, SF -crypto"), false);
+    assert.equal(Lib.matchesTextFilter({ text: "SF crypto drop" }, "(Paris, SF) -crypto"), false);
 
     // Accent-insensitive matching.
     assert.equal(Lib.matchesTextFilter({ text: "Meetup à Montréal ce soir" }, "Montreal"), true);
