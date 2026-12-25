@@ -41,15 +41,15 @@ Available right under the link address bar — even on first run — and automat
 
 ## Install
 
-Store listings (Chrome Web Store and Firefox Add-ons) are planned, and future prebuilt browser ZIPs will be published on [GitHub Releases](https://github.com/bathilymamadou-spec/x-link-radar/releases). Until then, install manually from the repository archive:
+It isn't on the Chrome Web Store or Firefox Add-ons yet, so you add it by hand. It takes about two minutes on a computer. All versions are on the [Releases page](https://github.com/bathilymamadou-spec/x-link-radar/releases).
 
 **Requirements:** **Chrome 120+** (or Chromium-based Brave / Edge) or **Firefox 140+** / Zen (Firefox 140+ is required for AMO's `data_collection_permissions` manifest key).
 
 ### Chrome, Brave, and Edge
 
-1. Download the repository ZIP: **[Download main.zip](https://github.com/bathilymamadou-spec/x-link-radar/archive/refs/heads/main.zip)** and unzip it somewhere permanent (if you move or delete the folder, the extension stops working).
+1. **[Download x-link-radar-chrome.zip](https://github.com/bathilymamadou-spec/x-link-radar/releases/latest/download/x-link-radar-chrome.zip)** and unzip it into a folder you'll keep (if you move or delete it, the extension stops working).
 2. Open `chrome://extensions` (`brave://extensions` on Brave, `edge://extensions` on Edge).
-3. Turn on **Developer mode**, click **Load unpacked**, and select the **`extension`** folder inside the unzipped archive.
+3. Turn on **Developer mode**, click **Load unpacked**, and select the unzipped folder.
 4. Click the puzzle icon next to the address bar and pin **X Link Radar**.
 
 <details>
@@ -57,23 +57,15 @@ Store listings (Chrome Web Store and Firefox Add-ons) are planned, and future pr
 
 ![The extensions page with Developer mode on and the Load unpacked button](docs/install.png)
 
-- **"Manifest file is missing"?** Select the **`extension`** subfolder inside the unzipped archive (the folder that directly contains `manifest.json`), not the outer `x-link-radar-main` folder.
+- **"Manifest file is missing"?** Select the folder that directly contains `manifest.json`. If you downloaded the source code instead, that's the `extension` folder.
 - **Browser says it may be unsafe?** Browsers show that for anything installed outside their store. All the code is open in this repo if you want to look first.
 
 </details>
 
 ### Firefox and Zen (Firefox 140+)
 
-**Option 1 — Manual unzip:**
-
-1. Download **[main.zip](https://github.com/bathilymamadou-spec/x-link-radar/archive/refs/heads/main.zip)** and unzip it.
-2. Open the **`extension`** folder, delete `manifest.json`, and rename `manifest.firefox.json` to `manifest.json`.
-3. Open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on**, and pick the renamed `manifest.json`.
-
-**Option 2 — Build a ready-to-load Firefox ZIP locally:**
-
-1. Clone the repo (or unzip `main.zip`) and run `npm run pack` (requires Node.js, zero dependencies).
-2. Open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on**, and pick `dist/x-link-radar-firefox.zip`.
+1. **[Download x-link-radar-firefox.zip](https://github.com/bathilymamadou-spec/x-link-radar/releases/latest/download/x-link-radar-firefox.zip)**. No need to unzip it.
+2. Open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on**, and pick the ZIP.
 
 > **Note:** Until the signed AMO add-on is published, Firefox removes temporary add-ons when you close the browser.
 
@@ -97,7 +89,7 @@ The gecko is green with its eye open while it's watching, grey and asleep when i
 - **Pause after opening a link.** Great for one-shot drops like Claude Pass where catching one link is enough.
 - **Open in background tab.** Opens matched links without stealing focus from what you're doing.
 - **No sound or notification?** Try **Test alert** in Settings and check that Do Not Disturb is off.
-- **Updating.** Download a fresh `main.zip` (or pull the repo), replace the files in the same folder, and click the reload arrow on the extension's card (or reload the temporary add-on in Firefox).
+- **Updating.** Download the ZIP again. On Chrome, replace the files in the same folder and click the reload arrow on the extension's card. On Firefox, load the new ZIP.
 
 </details>
 
