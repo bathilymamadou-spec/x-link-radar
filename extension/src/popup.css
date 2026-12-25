@@ -425,7 +425,7 @@ input[type="radio"] {
   justify-content: center;
   min-width: 0;
   max-width: 100%;
-  padding: 6px 8px 6px 16px;
+  padding: 6px 10px 6px 16px;
 }
 
 .row + .row::before {
@@ -478,14 +478,14 @@ input[type="radio"] {
 }
 
 .site { flex: 0 1 auto; max-width: 55%; min-width: 0; color: var(--ink); }
-.author { flex: 1 1 auto; min-width: 44px; }
+.author { flex: 0 1 auto; min-width: 44px; }
 .age { flex: none; }
 
 .snippet {
   min-width: 0;
   max-width: 100%;
   margin-top: 2px;
-  padding-right: 8px;
+  padding-right: 6px;
   color: var(--ink-2);
   font-size: 0.75rem;
   line-height: 1rem;

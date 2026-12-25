@@ -5,6 +5,7 @@ if (typeof importScripts === "function" && !globalThis.XLinkRadarLib) {
 }
 
 const Lib = globalThis.XLinkRadarLib;
+const { t } = Lib;
 const IS_FIREFOX = chrome.runtime.getURL("").startsWith("moz-extension:");
 const WATCHDOG_ALARM = "watchdog";
 const OFFSCREEN_URL = chrome.runtime.getURL("src/offscreen.html");
@@ -154,26 +155,26 @@ async function updateBadge(store, preloadedXAccess) {
   const waiting = runnable && Number(rateLimitedUntil) > Date.now();
   const face = settings.enabled && runnable ? "watching" : "paused";
   const hitsText = sessionHits > 0 ? (sessionHits > 9 ? "9+" : String(sessionHits)) : "";
-  let status = "paused", text = "";
+  let status = "toolbarPaused", text = "";
 
   if (!settings.enabled) {
-    if (!xAccess) { status = "X access needed"; text = "!"; } else text = hitsText;
+    if (!xAccess) { status = "toolbarNoAccess"; text = "!"; } else text = hitsText;
   } else if (!xAccess) {
-    status = "X access needed"; text = "!";
+    status = "toolbarNoAccess"; text = "!";
   } else if (authRequired) {
-    status = "sign in to X to continue"; text = "!";
+    status = "toolbarSignIn"; text = "!";
   } else if (watchedTabId == null) {
-    status = "not watching, the X tab is gone"; text = "!";
+    status = "toolbarTabGone"; text = "!";
   } else if (waiting) {
-    status = "waiting for X's limit"; text = "!";
+    status = "toolbarWaiting"; text = "!";
   } else {
-    status = "watching"; text = hitsText;
+    status = "toolbarWatching"; text = hitsText;
   }
 
   try {
     await Promise.all([
       chrome.action.setIcon({ path: { 16: `/icons/${face}-16.png`, 32: `/icons/${face}-32.png` } }),
-      chrome.action.setTitle({ title: `X Link Radar: ${status}` }),
+      chrome.action.setTitle({ title: t("toolbarTitle", t(status)) }),
       chrome.action.setBadgeText({ text }),
       chrome.action.setBadgeBackgroundColor({ color: text === "!" ? "#ffc400" : "#1f7a1c" }),
       chrome.action.setBadgeTextColor({ color: text === "!" ? "#1b1f1b" : "#ffffff" }),
@@ -347,17 +348,17 @@ async function showMatchNotification(item, isTest = false) {
     const notifId = `xlr-${safeToken}-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
     const cleanAuthor = stripUnsafe(item.author || "").trim();
     const cleanUrl = stripUnsafe(item.url || "").trim();
-    const authorLabel = cleanAuthor ? ` from @${cleanAuthor.replace(/^@+/, "")}` : "";
-    const title = isTest ? "X Link Radar test" : `New link${authorLabel}${item.ageUnknown ? ", age unknown" : ""}`;
+    const matchTitle = cleanAuthor ? t("notifTitleFrom", cleanAuthor.replace(/^@+/, "")) : t("notifTitle");
+    const title = isTest ? t("notifTestTitle") : item.ageUnknown ? t("notifAgeUnknown", matchTitle) : matchTitle;
     const cleanSnippet = !isTest && item.snippet ? Lib.sanitizeSnippet(item.snippet, { maxLen: 100, stripUrls: false }) : "";
-    const message = isTest ? "Desktop notifications are working." : cleanSnippet ? `${cleanUrl}\n${cleanSnippet}` : cleanUrl;
+    const message = isTest ? t("notifTestBody") : cleanSnippet ? `${cleanUrl}\n${cleanSnippet}` : cleanUrl;
     const tweetUrl = item.tweetUrl || item.postUrl || "";
 
     await saveNotificationTarget(notifId, { url: cleanUrl, tweetUrl, key: item.key || "", createdAt: Date.now() });
     await chrome.notifications.create(notifId, {
       type: "basic", iconUrl: chrome.runtime.getURL("icons/icon128.png"), title, message, priority: 2,
       // Firefox refuses the whole notification if it has buttons.
-      ...(IS_FIREFOX ? {} : { buttons: tweetUrl ? [{ title: "Open link" }, { title: "View post" }] : [{ title: "Open link" }] }),
+      ...(IS_FIREFOX ? {} : { buttons: (tweetUrl ? ["notifOpenLink", "notifViewPost"] : ["notifOpenLink"]).map((key) => ({ title: t(key) })) }),
     });
     return true;
   } catch { return false; }
@@ -574,29 +575,29 @@ function validateSettingsUpdate(incoming, current) {
   let targetPrefix = current.targetPrefix;
   if (Object.hasOwn(incoming, "targetPrefix")) {
     const norm = typeof incoming.targetPrefix === "string" ? Lib.normalizeTargetPrefix(incoming.targetPrefix) : "";
-    if (!norm) return { ok: false, error: "Invalid link prefix." };
+    if (!norm) return { ok: false, error: t("invalidPrefix") };
     targetPrefix = norm;
   }
   let queryFilter = current.queryFilter;
   if (Object.hasOwn(incoming, "queryFilter")) {
     const fRes = Lib.validateQueryFilter(incoming.queryFilter);
-    if (!fRes.ok) return { ok: false, error: fRes.error || "Invalid filter." };
+    if (!fRes.ok) return { ok: false, error: fRes.error || t("filterInvalid") };
     queryFilter = fRes.value;
   }
   let aliasPrefixes = current.aliasPrefixes;
   if (Object.hasOwn(incoming, "aliasPrefixes")) {
     if (incoming.aliasPrefixes !== undefined && !Array.isArray(incoming.aliasPrefixes)) {
-      return { ok: false, error: "Alias prefixes must be a list." };
+      return { ok: false, error: t("aliasNotList") };
     }
     const rawAliases = incoming.aliasPrefixes || [];
     const primary = Lib.parseTargetPrefix(targetPrefix);
     const parsed = rawAliases.map((a) => (typeof a === "string" ? Lib.parseTargetPrefix(a) : null));
     if (!primary || parsed.some((p) => !p || Boolean(p.queryParam) !== Boolean(primary.queryParam))) {
-      return { ok: false, error: "Invalid alias prefix." };
+      return { ok: false, error: t("aliasInvalid") };
     }
     const unique = new Set(parsed.map((p) => p.prefix));
     unique.delete(primary.prefix);
-    if (unique.size > 4) return { ok: false, error: "Up to 4 alias prefixes are supported." };
+    if (unique.size > 4) return { ok: false, error: t("aliasTooMany", 4) };
     aliasPrefixes = Lib.normalizeAliases(rawAliases, primary);
   } else if (targetPrefix !== current.targetPrefix) {
     aliasPrefixes = [];

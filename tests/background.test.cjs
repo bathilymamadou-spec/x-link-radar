@@ -5,6 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { makeI18n } = require("./i18n-mock.cjs");
 
 const EXT_ROOT = path.resolve(__dirname, "../extension");
 const BG_SRC = fs.readFileSync(path.join(EXT_ROOT, "src/background.js"), "utf8");
@@ -121,6 +122,7 @@ function createHarness(
   }
 
   const chrome = {
+    i18n: makeI18n(),
     runtime: {
       id: EXT_ID,
       getURL: (p) => (firefox ? `moz-extension://${EXT_ID}/` : EXT_ORIGIN) + (p || ""),

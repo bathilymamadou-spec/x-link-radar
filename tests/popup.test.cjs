@@ -6,6 +6,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
+const { makeI18n } = require("./i18n-mock.cjs");
+
+globalThis.chrome = { i18n: makeI18n() };
 const Lib = require("../extension/src/lib/matcher.js");
 
 const POPUP_HTML = fs.readFileSync(path.join(__dirname, "../extension/src/popup.html"), "utf8");
@@ -136,6 +139,8 @@ function loadPopup(initialState, { hasAccess = true } = {}) {
     body: makeEl("body"),
     activeElement: null,
     addEventListener() {},
+    documentElement: makeEl("html"),
+    querySelectorAll: () => [],
     createElement(tag) { const el = makeEl(tag); el._doc = doc; return el; },
     getElementById(id) {
       if (!byId.has(id)) {
@@ -158,7 +163,8 @@ function loadPopup(initialState, { hasAccess = true } = {}) {
   tplBtn._doc = doc;
   tplBtn.append(Object.assign(makeEl("span"), { _doc: doc, className: "name" }));
   tplBtn.append(Object.assign(makeEl("span"), { _doc: doc, className: "hint" }));
-  presetTpl.content = { firstElementChild: tplBtn };
+  presetTpl.content = { firstElementChild: tplBtn, querySelectorAll: () => [] };
+  doc.getElementById("rowTemplate").content = { querySelectorAll: () => [] };
 
   const state = structuredClone(initialState);
   const messages = [];

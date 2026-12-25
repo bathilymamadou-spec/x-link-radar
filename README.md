@@ -2,114 +2,96 @@
 
 # X Link Radar
 
-Watches X for fresh Claude passes, TestFlight betas, Luma events, and invite links the moment they're posted.
+A browser extension that watches X for Claude passes, TestFlight betas, Luma events and invite links. When someone posts one, it tells you or opens it right away.
 
-`Chrome 120+ · Brave · Edge · Firefox 140+ / Zen` · `100% local · No server · No API key · No tracking` · `MIT`
+I made it because the good ones, like Claude Pro guest passes, vanish in seconds, and refreshing X by hand gets old fast. It runs entirely in your browser, doesn't need an API key and doesn't track you. It's in English and French, and follows your browser's language.
 
-I made it because the good ones, like Claude Pro guest passes, vanish in seconds, and refreshing X by hand gets old fast. The same thing happens with TestFlight betas, limited-seat Luma events, and invite drops. It runs entirely in your browser — no server, no API key, no tracking.
-
-<p align="center">
-  <img src="docs/popup.png" width="340" alt="X Link Radar popup screenshot (v1.1 styling)">
-  <br>
-  <sub><em>Popup preview (currently shows v1.1 styling).</em></sub>
-</p>
-
-## What it can look for
-
-Pick one of the three built-in presets, or paste any exact link prefix.
-
-| Radar | Link prefix | Notes |
-| --- | --- | --- |
-| **Claude Pass** *(default)* | `claude.ai/referral/` | 7-day Claude Pro trials shared by subscribers (new accounts only; Claude asks for a card). Pairs well with **Pause after opening**. |
-| **TestFlight** | `testflight.apple.com/join/` | Public iOS and macOS betas that close when they fill up. Narrow by topic or author (e.g. `iOS from:@handle` or `camera, macOS`). |
-| **Luma Events** | `lu.ma/` *(also matches `luma.com/`)* | Limited-seat events and demo days. Defaults to **notify-only** so you can inspect the event before opening; filter by city or topic (e.g. `Montreal, Paris` or `"demo day" from:@host`). |
-| **Custom filtered links** | `docs.google.com/forms/d/e/`, `partiful.com/e/`, `discord.gg/` | Paste the start of any link without the code at the end (`example.com/invite/` or `example.com/redeem?code=`). For open forms or public invites like `discord.gg/`, add a filter and stay **notify-only**. |
-
-Short links like `bit.ly`, `t.co`, and `forms.gle` don't work by design — you can't tell where they lead before opening them.
-
-### Inline filter (right under the address bar)
-
-Available right under the link address bar — even on first run — and automatically **remembered per link prefix**:
-
-- **Commas mean OR:** `San Francisco, New York` matches posts mentioning either city. Combine OR choices with exclusions or authors using parentheses like `(Paris, SF) -crypto` or `(Paris, SF) from:@host`.
-- **Spaces mean AND:** `iOS camera` requires both words.
-- **Accent-insensitive:** `Montreal` matches `Montréal` (and `cafe` matches `café`).
-- **Exclude words with `-`:** `AI -crypto -nft` skips posts containing `crypto` or `nft`.
-- **Exact phrases with quotes:** `"demo day"` matches the exact phrase.
-- **Author filter:** `from:@handle` matches only posts from that account.
-- **Language filter:** `lang:en`, `lang:fr`, etc. narrows to posts in that language.
+<p align="center"><img src="docs/popup.png" width="360" alt="The popup: watching for Claude passes, with a filter and two links found"></p>
 
 ## Install
 
-It isn't on the Chrome Web Store or Firefox Add-ons yet, so you add it by hand. It takes about two minutes on a computer. All versions are on the [Releases page](https://github.com/bathilymamadou-spec/x-link-radar/releases).
+It isn't in the browser stores yet, so you have to add it by hand. That takes about two minutes on a computer.
 
-**Requirements:** **Chrome 120+** (or Chromium-based Brave / Edge) or **Firefox 140+** / Zen (Firefox 140+ is required for AMO's `data_collection_permissions` manifest key).
+### Chrome, Brave and Edge (120+)
 
-### Chrome, Brave, and Edge
-
-1. **[Download x-link-radar-chrome.zip](https://github.com/bathilymamadou-spec/x-link-radar/releases/latest/download/x-link-radar-chrome.zip)** and unzip it into a folder you'll keep (if you move or delete it, the extension stops working).
-2. Open `chrome://extensions` (`brave://extensions` on Brave, `edge://extensions` on Edge).
-3. Turn on **Developer mode**, click **Load unpacked**, and select the unzipped folder.
-4. Click the puzzle icon next to the address bar and pin **X Link Radar**.
-
-<details>
-<summary>Screenshot &amp; troubleshooting for manual Chrome install</summary>
+1. **[Download x-link-radar-chrome.zip](https://github.com/bathilymamadou-spec/x-link-radar/releases/latest/download/x-link-radar-chrome.zip)** and unzip it into a folder you'll keep, because the extension stops working if you move or delete it.
+2. Open `chrome://extensions` and turn on **Developer mode**.
+3. Click **Load unpacked** and select the unzipped folder. If Chrome says the manifest file is missing, pick the folder that has `manifest.json` directly inside.
 
 ![The extensions page with Developer mode on and the Load unpacked button](docs/install.png)
 
-- **"Manifest file is missing"?** Select the folder that directly contains `manifest.json`. If you downloaded the source code instead, that's the `extension` folder.
-- **Browser says it may be unsafe?** Browsers show that for anything installed outside their store. All the code is open in this repo if you want to look first.
+### Firefox and Zen (140+)
 
-</details>
+1. **[Download x-link-radar-firefox.zip](https://github.com/bathilymamadou-spec/x-link-radar/releases/latest/download/x-link-radar-firefox.zip)**. Don't unzip it.
+2. Open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on** and pick the ZIP.
+3. If the popup asks for access to X, click **Allow access**.
 
-### Firefox and Zen (Firefox 140+)
+Firefox removes it when you close the browser, so you'll need to load it again next time.
 
-1. **[Download x-link-radar-firefox.zip](https://github.com/bathilymamadou-spec/x-link-radar/releases/latest/download/x-link-radar-firefox.zip)**. No need to unzip it.
-2. Open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on**, and pick the ZIP.
+### Updating
 
-> **Note:** Until the signed AMO add-on is published, Firefox removes temporary add-ons when you close the browser.
-
-**It stops after the page reloads?** Firefox MV3 doesn't auto-grant site access. Click the X Link Radar icon, then **Allow access** (or turn on `x.com` under `about:addons` → X Link Radar → **Permissions**).
+It doesn't update by itself, so download the ZIP again when there's a new version. On Chrome, replace the files in the same folder and click the reload arrow on the extension's card. On Firefox, load the new ZIP.
 
 ## Use it
 
-1. **Pick what to watch** — choose a preset (or paste a link prefix) and optionally narrow matches using the inline filter under the address bar.
-2. **Start watching** — sign in to X in the same browser and leave the search tab it opens alone.
-3. **Act fast** — fresh matches show up with post context, optional sound and desktop notification, and optional tab opening. Claiming it is up to you.
+1. Sign in to X in the same browser.
+2. Click the gecko in your toolbar, choose what to look for, and click **Start watching**.
+3. It opens an X tab to search in. Leave that one alone and carry on with what you were doing.
 
-The gecko is green with its eye open while it's watching, grey and asleep when it isn't. On X, you'll also see this corner status bar:
+New links show up in the popup and on X, with a sound and a notification if you want them. If you only need one, turn on **Pause after opening a link** in the settings.
+
+The gecko keeps its eye open while it's watching and closes it when it isn't. On X, you'll also see this bar:
 
 <p align="center"><img src="docs/watching.png" width="400" alt="The bar on X: watching, with a new link to open"></p>
 
-<details>
-<summary>FAQ &amp; settings tips</summary>
+## What it can look for
 
-- **It skips links I can see on the page.** By default, posts older than 2 minutes (Claude Pass), 10 minutes (TestFlight), or 1 hour (Luma Events) are skipped, because older links are usually taken. You can change **Skip posts older than** in Settings.
-- **It says "Waiting for X".** X limits how often you can search. The extension slows down ahead of limits, waits if throttled, and carries on by itself.
-- **Pause after opening a link.** Great for one-shot drops like Claude Pass where catching one link is enough.
-- **Open in background tab.** Opens matched links without stealing focus from what you're doing.
-- **No sound or notification?** Try **Test alert** in Settings and check that Do Not Disturb is off.
-- **Updating.** Download the ZIP again. On Chrome, replace the files in the same folder and click the reload arrow on the extension's card. On Firefox, load the new ZIP.
+| | Link | When it finds one |
+| --- | --- | --- |
+| **Claude Pass** *(default)* | `claude.ai/referral/` | Opens it. It's a 7-day Claude Pro trial for new accounts, and Claude asks for a card. |
+| **TestFlight** | `testflight.apple.com/join/` | Opens it, since iOS and macOS betas close when they fill up. |
+| **Luma Events** | `lu.ma/` and `luma.com/` | Only notifies you, so you can look at the event first. |
+| **Another link** | `example.com/invite/` | Up to you. Paste the start of the link, without the code at the end. |
 
-</details>
+Anyone can post links like `discord.gg/`, so add a filter for those and untick **Open it**. Short links like `bit.ly` don't work because you can't tell where they lead.
 
-## Privacy & safety
+### Filters
 
-- **Exact-site matching only:** never opens lookalike domains or short links (`t.co`, `bit.ly`, `forms.gle`). Stay **notify-only** for open forms or public community invites.
-- **Built-in spam caps:** opens at most 2 tabs per minute and no more than 1 per account every 10 minutes.
-- **100% local, zero outbound requests:** extension pages enforce `default-src 'none'` (no `connect-src`), Firefox declares `data_collection_permissions: { required: ["none"] }`, and all settings, remembered filters, seen links, and the last 50 matched links/snippets stay on your computer. See [PRIVACY.md](PRIVACY.md) for details.
+Click **Add filter** under the link to skip posts you don't care about. The extension remembers a filter for each link.
+
+| Type | To get posts |
+| --- | --- |
+| `San Francisco, New York` | with either one |
+| `iOS camera` | with both words |
+| `"demo day"` | with that exact phrase |
+| `-crypto` | without that word |
+| `from:@handle` | from that account |
+| `lang:fr` | in that language |
+
+To combine a list with something else, put it in parentheses, like `(Paris, Montreal) -crypto`. You can skip the accents: `Montreal` also finds `Montréal`.
+
+## If something seems wrong
+
+- **It skipped a link you can see on X.** The post was probably too old. The limit is 2 minutes for Claude passes, 10 for TestFlight and an hour for Luma, and you can change it with **Skip posts older than** in the settings.
+- **It found links but didn't open them all.** It opens at most 2 a minute and 20 an hour, and only one per account every 10 minutes, so a spammer can't flood you with tabs.
+- **It says "Waiting for X".** X limits how often you can search. The extension waits, then starts again by itself.
+- **You don't hear or see alerts.** Click **Test alert** in the settings and check that Do Not Disturb is off.
+
+## Privacy
+
+Your settings and the links it finds stay on your computer. X sees the searches, including your filter, as if you'd typed them yourself. [PRIVACY.md](PRIVACY.md) has the details.
 
 ## For developers
 
+It's plain JavaScript with no dependencies or build step. To run it from source on Chrome, load the `extension` folder.
+
 ```bash
-npm run check       # syntax check across extension scripts and scripts/pack.cjs
-npm test            # unit tests (mocked browser + packager tests)
-npm run pack:check  # manifest, version, CSP, action, and referenced-file preflight
-npm run pack        # build dist/x-link-radar-chrome.zip and dist/x-link-radar-firefox.zip
+npm run check       # syntax
+npm test            # unit tests
+npm run pack:check  # checks the manifests and languages
+npm run pack        # builds the two ZIPs in dist/
 ```
 
-- Zero dependencies and zero build step — pure JS/HTML/CSS plus a deterministic pure-Node PKZIP packager in [scripts/pack.cjs](scripts/pack.cjs).
-- Supports **Chrome 120+** (and Chromium browsers) and **Firefox 140+** (required for `data_collection_permissions`).
-- Extension icons live in [docs/icon](docs/icon).
-- Keep `extension/manifest.json` and `extension/manifest.firefox.json` in sync — `npm run pack:check` enforces version parity, cross-manifest parity (including `content_security_policy` and `action`), referenced files, and Firefox `strict_min_version >= 140`.
-- Licensed under [MIT](LICENSE). Not affiliated with X Corp., Apple, Anthropic, Google, Luma, Partiful, or Discord.
+Chrome uses `manifest.json` and Firefox uses `manifest.firefox.json`, so change both together. The texts are in `extension/_locales`. To add a language, copy the `en` folder, name it after the language code (`es`, for example) and translate each `message`.
+
+[MIT](LICENSE). Not affiliated with X, Anthropic, Apple, Luma or Discord.

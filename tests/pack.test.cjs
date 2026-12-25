@@ -279,7 +279,7 @@ test("fails on target-specific manifest invariants and invalid JSON", (t) => {
   assert.match(r2.stderr, /Invalid JSON in extension\/manifest\.json/);
 });
 
-test("real repo package.json and manifests pass preflight with v1.2.0 X-only parity and strict CSP", () => {
+test("real repo package.json and manifests pass preflight with v1.3.0 X-only parity and strict CSP", () => {
   const pack = require(PACK_SCRIPT);
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "package.json"), "utf8"));
   const chrome = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "extension/manifest.json"), "utf8"));
@@ -287,10 +287,14 @@ test("real repo package.json and manifests pass preflight with v1.2.0 X-only par
 
   const res = pack.runPreflight(REPO_ROOT);
   assert.deepEqual(res.errors, []);
-  assert.equal(pkg.version, "1.2.0");
-  assert.equal(chrome.version, "1.2.0");
-  assert.equal(firefox.version, "1.2.0");
-  assert.ok(chrome.description.length <= 132);
+  assert.equal(pkg.version, "1.3.0");
+  assert.equal(chrome.version, "1.3.0");
+  assert.equal(firefox.version, "1.3.0");
+  assert.equal(chrome.description, "__MSG_extDescription__");
+  assert.equal(chrome.default_locale, "en");
+  for (const files of [res.chromeFiles, res.firefoxFiles]) {
+    assert.ok(files.has("_locales/en/messages.json") && files.has("_locales/fr/messages.json"));
+  }
   assert.equal(chrome.description, firefox.description);
   assert.equal(chrome.homepage_url, firefox.homepage_url);
   assert.equal(chrome.optional_host_permissions, undefined);
@@ -307,4 +311,30 @@ test("real repo package.json and manifests pass preflight with v1.2.0 X-only par
   });
   assert.ok(pack.buildZipBuffer(res.chromeFiles).entries > 0);
   assert.ok(pack.buildZipBuffer(res.firefoxFiles).entries > 0);
+});
+
+test("preflight checks the languages of a translated manifest", (t) => {
+  const { runPreflight } = require(PACK_SCRIPT);
+  const { chrome, firefox } = makeBaseManifests();
+  for (const m of [chrome, firefox]) Object.assign(m, { default_locale: "en", description: "__MSG_about__" });
+  const { dir } = createFixture(t, { chromeManifest: chrome, firefoxManifest: firefox });
+  const put = (locale, messages) => writeFile(dir, `extension/_locales/${locale}/messages.json`, JSON.stringify(messages));
+
+  assert.match(runPreflight(dir).errors.join("\n"), /missing _locales\/en\/messages\.json/);
+
+  put("en", { about: { message: "Short." } });
+  put("fr", { about: { message: "Court." } });
+  assert.deepEqual(runPreflight(dir).errors, []);
+
+  put("fr", { about: { message: "x".repeat(133) } });
+  assert.match(runPreflight(dir).errors.join("\n"), /description exceeds 132 chars \(133\) in fr/);
+
+  put("fr", { other: { message: "Autre." } });
+  const errors = runPreflight(dir).errors.join("\n");
+  assert.match(errors, /_locales\/fr: missing message "about"/);
+  assert.match(errors, /_locales\/fr: unknown message "other"/);
+
+  delete firefox.default_locale;
+  writeFile(dir, "extension/manifest.firefox.json", JSON.stringify(firefox));
+  assert.match(runPreflight(dir).errors.join("\n"), /parity mismatch in default_locale/);
 });

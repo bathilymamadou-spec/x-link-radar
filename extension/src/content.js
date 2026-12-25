@@ -6,6 +6,7 @@
 
   const Lib = globalThis.XLinkRadarLib;
   if (!Lib) return;
+  const { t, tCount } = Lib;
 
   const TCO_KEY_RE = /^https?:\/\/t\.co\/([A-Za-z0-9]{4,32})\/?$/i;
   const TCO_URL_RE = /^https?:\/\/t\.co\/[A-Za-z0-9]+/i;
@@ -755,17 +756,17 @@
     const toast = el("div");
     toast.setAttribute("role", "status");
     const gecko = svg(32, "gecko", ...GECKO);
-    const status = el("span", "status", "Paused");
+    const status = el("span", "status", t("paused"));
     const detail = el("span", "detail");
 
-    const latestBtn = el("button", "go hidden", "Switch to Latest");
+    const latestBtn = el("button", "go hidden", t("barSwitchToLatest"));
     latestBtn.type = "button";
     latestBtn.addEventListener("click", (event) => {
       if (!event.isTrusted) return;
       window.location.href = Lib.ensureLatestSearchUrl(location.href, settings.targetPrefix, settings.queryFilter, getTargetOpts());
     });
 
-    const toggleBtn = el("button", "toggle", "Start");
+    const toggleBtn = el("button", "toggle", t("barStart"));
     toggleBtn.type = "button";
     toggleBtn.addEventListener("click", async (event) => {
       if (!event.isTrusted) return;
@@ -774,8 +775,8 @@
       if (next && typeof next === "object" && next.ok !== false) applyState(next);
     });
 
-    const reloadBtn = iconButton("Check now", ICON_RELOAD, () => window.location.reload());
-    const minBtn = iconButton("Minimize", ICON_MINIMIZE, () => { hudMinimized = !hudMinimized; syncHud(); });
+    const reloadBtn = iconButton(t("barCheckNow"), ICON_RELOAD, () => window.location.reload());
+    const minBtn = iconButton(t("barMinimize"), ICON_MINIMIZE, () => { hudMinimized = !hudMinimized; syncHud(); });
     const actions = el("span", "actions");
     actions.append(latestBtn, toggleBtn, reloadBtn, minBtn);
     const main = el("div", "main");
@@ -797,7 +798,7 @@
     link.rel = "noopener noreferrer";
     const outcome = el("span", "outcome");
     const showOutcome = (opened) => {
-      outcome.textContent = opened ? "Opened" : "Open";
+      outcome.textContent = t(opened ? "opened" : "open");
       outcome.classList.toggle("open", !opened);
     };
     showOutcome(item.opened);
@@ -813,7 +814,7 @@
       el("span", token.length < 10 ? "code short" : "code", token),
       outcome
     );
-    link.setAttribute("aria-label", `Open ${token || item.url}`);
+    link.setAttribute("aria-label", t("openLabel", token || item.url));
     const row = el("div", "new");
     row.append(link);
     hudRefs.toast.replaceChildren(row);
@@ -830,21 +831,21 @@
     const needsAuth = authRequired && Boolean(settings.enabled) && isWatchedTab;
     const rateLimited = active && isRateLimited();
     const needsLatest = isOnSearchPage() && !Lib.isLatestSearchUrl(location.href, settings.targetPrefix, getTargetOpts());
-    const found = sessionHits > 0 ? `${sessionHits} link${sessionHits === 1 ? "" : "s"}` : "";
+    const found = sessionHits > 0 ? tCount("barLinks", sessionHits) : "";
 
-    let status = "Paused";
+    let status = t("paused");
     let details = [found];
     if (needsAuth) {
-      status = "Sign in to X";
+      status = t("signInToX");
     } else if (rateLimited) {
-      status = "Waiting for X";
+      status = t("waitingForX");
       details = [Lib.formatCountdownShort(Math.max(1, Math.ceil((rateLimitedUntil - Date.now()) / 1000))), found];
     } else if (active) {
       const fewLeft = Number.isFinite(rateLimitRemaining) && rateLimitRemaining <= 20;
-      status = "Watching";
-      details = [`${secondsUntilReload()}s`, found, fewLeft ? `${rateLimitRemaining} checks left` : ""];
+      status = t("watching");
+      details = [t("shortSeconds", secondsUntilReload()), found, fewLeft ? tCount("barChecksLeft", rateLimitRemaining) : ""];
     } else if (settings.enabled && !isWatchedTab) {
-      status = "Not watching this tab";
+      status = t("barNotThisTab");
       details = [];
     }
     if (hudMinimized) details = details.slice(0, 1);
@@ -860,12 +861,12 @@
     hudRefs.detail.classList.toggle("hidden", !hudRefs.detail.textContent);
 
     const canPause = active || isAuthWallOnWatchedLogin();
-    hudRefs.toggleBtn.textContent = canPause ? "Pause" : settings.enabled ? "Watch this tab" : "Start";
+    hudRefs.toggleBtn.textContent = t(canPause ? "pause" : settings.enabled ? "barWatchThisTab" : "barStart");
     hudRefs.toggleBtn.classList.toggle("go", !canPause);
     hudRefs.latestBtn.classList.toggle("hidden", hudMinimized || !needsLatest || needsAuth);
     hudRefs.toggleBtn.classList.toggle("hidden", hudMinimized);
     hudRefs.reloadBtn.classList.toggle("hidden", hudMinimized || !active || rateLimited || needsAuth);
-    const label = hudMinimized ? "Expand" : "Minimize";
+    const label = t(hudMinimized ? "barExpand" : "barMinimize");
     hudRefs.minBtn.title = label;
     hudRefs.minBtn.setAttribute("aria-label", label);
     hudRefs.minBtn.querySelector("path").setAttribute("d", hudMinimized ? ICON_EXPAND : ICON_MINIMIZE);

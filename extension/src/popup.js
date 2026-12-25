@@ -1,6 +1,7 @@
 "use strict";
 
 const Lib = globalThis.XLinkRadarLib;
+const { t, tCount } = Lib;
 
 const els = Object.fromEntries(
   [
@@ -21,7 +22,6 @@ const els = Object.fromEntries(
 const CHECKBOXES = ["autoOpen", "openInBackground", "pauseAfterAutoOpen", "soundEnabled", "notificationsEnabled", "ignoreQuoted"];
 const FOUND_SHOWN_MS = 60000;
 const X_ORIGINS = ["https://x.com/*", "https://twitter.com/*"];
-const X_DENIED_TEXT = "Not allowed. You can also do it in the extension's permissions.";
 const enqueueAction = Lib.createSerialQueue();
 
 let currentState = null, hasXAccess = false, feedbackTimer = null;
@@ -30,15 +30,27 @@ let suggestedPrefix = "", lastPollAt = 0, cycle = { endsAt: 0, totalSec: 1 };
 let shownHistory = "", shownPresetMenu = null;
 
 const setText = (el, text) => { if (el.textContent !== text) el.textContent = text; };
-const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const canonicalAliasesKey = (a) => (Array.isArray(a) ? [...a].sort().join(",") : "");
-const sayNoAnswer = () => showFeedback("The extension isn't answering. Close this and open it again.", true);
+const sayNoAnswer = () => showFeedback(t("notAnswering"), true);
 const syncPrefixWidth = () => { els.targetPrefix.parentElement.dataset.value = els.targetPrefix.value || els.targetPrefix.placeholder; };
 const setPrefixValue = (v) => { els.targetPrefix.value = v; syncPrefixWidth(); };
 const isActiveView = (st) => Boolean(st) && ["watching", "waiting"].includes(viewOf(st));
-const describeDuration = (s) => (s % 3600 === 0 ? plural(s / 3600, "hour") : s % 60 === 0 ? plural(s / 60, "minute") : plural(s, "second"));
+const describeDuration = (s) => (s % 3600 === 0 ? tCount("hours", s / 3600) : s % 60 === 0 ? tCount("minutes", s / 60) : tCount("seconds", s));
 const hostOfUrl = (url) => { try { return new URL(url).hostname.replace(/^www\./i, "").toLowerCase(); } catch { return ""; } };
 const send = (msg) => new Promise((r) => chrome.runtime.sendMessage(msg, (res) => r(chrome.runtime.lastError ? null : res || null)));
+
+// popup.html holds the English text; each data-i18n* attribute names the message that replaces it.
+function translatePage() {
+  document.documentElement.lang = t("htmlLang");
+  for (const root of [document, els.presetTemplate.content, els.rowTemplate.content]) {
+    for (const el of root.querySelectorAll("[data-i18n]")) {
+      [...el.childNodes].find((node) => node.nodeType === 3 && node.nodeValue.trim()).nodeValue = t(el.dataset.i18n);
+    }
+    for (const attr of ["title", "aria-label", "placeholder"]) {
+      for (const el of root.querySelectorAll(`[data-i18n-${attr}]`)) el.setAttribute(attr, t(el.getAttribute(`data-i18n-${attr}`)));
+    }
+  }
+}
 
 function showFeedback(text, isError = false) {
   els.feedback.textContent = text;
@@ -72,7 +84,7 @@ async function sendAndRender(msg, errorText, successText = "") {
   return next;
 }
 
-const updateSettings = async (patch) => Boolean(await sendAndRender({ type: "UPDATE_SETTINGS", settings: patch }, "Could not save settings."));
+const updateSettings = async (patch) => Boolean(await sendAndRender({ type: "UPDATE_SETTINGS", settings: patch }, t("saveFailed")));
 
 function settingsOf(state) {
   const raw = (state && state.settings) || {};
@@ -102,7 +114,7 @@ function requestXAccess(control, { grantedText = "", onGranted } = {}) {
   control.ariaBusy = "true";
   let req;
   try { req = chrome.permissions.request({ origins: X_ORIGINS }); } catch {
-    showFeedback(X_DENIED_TEXT, true);
+    showFeedback(t("accessDenied"), true);
     return finishRunOnce(control);
   }
   Promise.resolve(req)
@@ -114,7 +126,7 @@ function requestXAccess(control, { grantedText = "", onGranted } = {}) {
         if (res !== false && grantedText) showFeedback(grantedText);
       } else {
         render(currentState);
-        showFeedback(X_DENIED_TEXT, true);
+        showFeedback(t("accessDenied"), true);
       }
     })
     .finally(() => finishRunOnce(control));
@@ -131,9 +143,7 @@ function viewOf(state) {
 }
 
 const prefixProblem = (raw) =>
-  Lib.isShortLink(raw)
-    ? "Short links hide the real site, so they can't be watched."
-    : "That isn't the start of a link. Try something like claude.ai/referral/ or example.com/invite/";
+  t(Lib.isShortLink(raw) ? "shortLinkError" : "notLinkError");
 
 function resolvePrefixInput(raw, keepAsTyped = false) {
   const cleaned = Lib.normalizeTargetPrefix(raw);
@@ -159,7 +169,7 @@ function suggest(prefix) {
   els.suggestion.hidden = !prefix;
   if (!prefix) return;
   els.prefixHint.hidden = true;
-  setText(els.suggestionText, `This seems to include a code, so it would only find that one link. Look for ${prefix} instead?`);
+  setText(els.suggestionText, t("suggestShorter", prefix));
 }
 
 function setPrefixError(text) {
@@ -178,7 +188,7 @@ function syncFilterBar(s) {
   els.filterEditor.hidden = !filterEditorOpen;
   els.addFilterBtn.hidden = filterEditorOpen || hasFilter;
   els.filterChip.hidden = filterEditorOpen || !hasFilter;
-  if (hasFilter) { setText(els.filterChipText, `Filter: ${s.queryFilter}`); els.filterChipText.title = s.queryFilter; }
+  if (hasFilter) { setText(els.filterChipText, t("filterLabel", s.queryFilter)); els.filterChipText.title = s.queryFilter; }
 }
 
 function openFilterEditor(selectAll = false) {
@@ -206,16 +216,16 @@ function closeFilterEditor({ restoreFocus = false } = {}) {
 async function commitFilterEditorUnlocked({ showSavedFeedback = true, restoreFocus = true } = {}) {
   if (!filterEditorOpen) return true;
   const check = Lib.validateQueryFilter(els.filterInput.value.trim());
-  if (!check.ok) { setFilterError(check.error || "Invalid filter."); els.filterInput.focus(); return false; }
+  if (!check.ok) { setFilterError(check.error || t("filterInvalid")); els.filterInput.focus(); return false; }
   if (check.value === settingsOf(currentState).queryFilter) { closeFilterEditor({ restoreFocus }); return true; }
   const next = await send({ type: "UPDATE_SETTINGS", settings: { queryFilter: check.value } });
-  if (!next || next.ok === false) { setFilterError((next && next.error) || "Could not save filter."); els.filterInput.focus(); return false; }
+  if (!next || next.ok === false) { setFilterError((next && next.error) || t("filterSaveFailed")); els.filterInput.focus(); return false; }
   const hadFocus = els.filterEditor.contains(document.activeElement);
   filterEditorOpen = false;
   setFilterError("");
   render(next);
   const saved = settingsOf(next).queryFilter;
-  if (showSavedFeedback) showFeedback(saved ? "Filter saved." : "Filter cleared.");
+  if (showSavedFeedback) showFeedback(t(saved ? "filterSaved" : "filterCleared"));
   if (restoreFocus && hadFocus) {
     const target = saved ? els.editFilterBtn : els.addFilterBtn;
     if (target && target.checkVisibility()) target.focus();
@@ -224,6 +234,9 @@ async function commitFilterEditorUnlocked({ showSavedFeedback = true, restoreFoc
 }
 
 const hasUnsavedFilterDraft = (cur) => filterEditorOpen && els.filterInput.value.trim() !== cur.queryFilter;
+
+const presetKey = (id) => `preset${id[0].toUpperCase()}${id.slice(1)}`;
+const presetLabel = (id) => t(presetKey(id));
 
 async function choosePreset(preset) {
   choosingOther = false;
@@ -245,22 +258,20 @@ async function choosePreset(preset) {
   if (ok) {
     setPrefixValue(preset.prefix);
     const notifyOnly = Boolean(patch.autoOpen === false && preset.defaults && preset.defaults.autoOpen === false);
-    const base = wasActive
-      ? `Now watching ${preset.label}${notifyOnly ? " (notify only)" : " links"}.`
-      : `Set to ${preset.label}${notifyOnly ? " (notify only)." : ". Paused."}`;
-    showFeedback(`${base}${prefixChanged && remembered && !keepDraft ? " Restored saved filter." : ""}`);
+    const base = t(`${wasActive ? "nowWatching" : "presetSaved"}${notifyOnly ? "Notify" : ""}`, presetLabel(preset.id));
+    showFeedback(prefixChanged && remembered && !keepDraft ? `${base} ${t("filterRestored")}` : base);
   }
   return ok;
 }
 
 function buildPicker() {
-  for (const option of [...Lib.PRESETS, { id: "other", label: "Another link", prefix: "", subtitle: "Any site prefix" }]) {
+  for (const option of [...Lib.PRESETS, { id: "other", prefix: "" }]) {
     const label = document.createElement("label");
     const radio = Object.assign(document.createElement("input"), { type: "radio", name: "preset", value: option.id });
     label.append(
       radio,
-      Object.assign(document.createElement("span"), { textContent: option.label }),
-      Object.assign(document.createElement("span"), { className: "subtitle", textContent: option.subtitle || option.prefix })
+      Object.assign(document.createElement("span"), { textContent: presetLabel(option.id) }),
+      Object.assign(document.createElement("span"), { className: "subtitle", textContent: t(`${presetKey(option.id)}Hint`) })
     );
     radio.addEventListener("change", () => {
       if (option.prefix) return void enqueueAction(() => choosePreset(option));
@@ -294,17 +305,17 @@ function renderPresetMenu(s) {
   const sep = Object.assign(document.createElement("div"), { className: "menu-sep" });
   sep.setAttribute("role", "separator");
   const nodes = Lib.PRESETS.map((preset) =>
-    makeMenuItem("menuitemradio", preset.label, preset.prefix, activePreset && activePreset.id === preset.id, async () => {
+    makeMenuItem("menuitemradio", presetLabel(preset.id), preset.prefix, activePreset && activePreset.id === preset.id, async () => {
       togglePresetMenu(false);
       els.presetBtn.focus();
       await enqueueAction(() => choosePreset(preset));
     })
   );
-  nodes.push(sep, makeMenuItem("menuitem", "Another link\u2026", "", false, () => {
+  nodes.push(sep, makeMenuItem("menuitem", t("presetOtherMenu"), "", false, () => {
     togglePresetMenu(false);
     els.targetPrefix.focus();
     els.targetPrefix.select();
-    showFeedback("Paste the start of the link, without the code at the end.");
+    showFeedback(t("pasteHint"));
   }));
   els.presetMenu.replaceChildren(...nodes);
 }
@@ -344,16 +355,16 @@ function syncGap(view, endsAt, remainSec, intervalSec, token) {
 }
 
 function buildStatusModel(state, view, s, checkSec, waitSec) {
-  const armed = view === "watching" && s.pauseAfterAutoOpen && s.autoOpen ? " \u00b7 stops after 1" : "";
-  const checkText = checkSec > 0 ? `Next check in ${checkSec}s` : "Checking now";
+  const armed = view === "watching" && s.pauseAfterAutoOpen && s.autoOpen ? ` \u00b7 ${t("stopsAfterOne")}` : "";
+  const checkText = checkSec > 0 ? t("nextCheckIn", checkSec) : t("checkingNow");
   const MODELS = {
-    first: { title: "Choose a link to look for" },
-    paused: { title: "Paused", detail: state.lastAutoPausedToken ? `Paused after opening ${state.lastAutoPausedToken}.` : "" },
-    blocked: { title: "No access to X", noticeText: "Your browser only lets this run on X when you click the icon, so it stops at each reload.", showStop: true, showAllow: true },
-    auth: { title: "Sign in to X", noticeText: "Your X tab needs to be signed in before it can watch search.", showStop: true, resumeXLabel: "Open X tab" },
-    lost: { title: "Not watching", noticeText: "The X tab left the search page. Check you're signed in to X, then resume.", showStop: true },
-    waiting: { title: "Waiting for X", detail: `Watching again in ${Lib.formatCountdownShort(waitSec)}`, noticeText: "X limits how often you can search.", showRetry: true },
-    watching: { title: "Watching", detail: `${checkText}${armed}` },
+    first: { title: t("chooseLinkFirst") },
+    paused: { title: t("paused"), detail: state.lastAutoPausedToken ? t("pausedAfterOpening", state.lastAutoPausedToken) : "" },
+    blocked: { title: t("noXAccess"), noticeText: t("noticeBlocked"), showStop: true, showAllow: true },
+    auth: { title: t("signInToX"), noticeText: t("noticeAuth"), showStop: true, showOpenX: true },
+    lost: { title: t("notWatching"), noticeText: t("noticeLost"), showStop: true },
+    waiting: { title: t("waitingForX"), detail: t("watchingAgainIn", Lib.formatCountdownShort(waitSec)), noticeText: t("noticeWaiting"), showRetry: true },
+    watching: { title: t("watching"), detail: `${checkText}${armed}` },
   };
   return MODELS[view];
 }
@@ -375,7 +386,7 @@ function syncStatus(state) {
   setText(els.statusDetail, detail);
   els.statusDetail.hidden = !detail;
 
-  setText(els.toggleBtn, running ? "Pause" : view === "lost" ? "Resume" : "Start watching");
+  setText(els.toggleBtn, t(running ? "pause" : view === "lost" ? "resume" : "startWatching"));
   els.toggleBtn.classList.toggle("go", !running);
   els.toggleBtn.hidden = view === "first" || view === "blocked" || view === "auth";
 
@@ -383,8 +394,7 @@ function syncStatus(state) {
   els.notice.hidden = !noticeText;
   setText(els.noticeText, noticeText);
   els.stopBtn.hidden = !model.showStop;
-  els.resumeXBtn.hidden = !model.resumeXLabel;
-  if (model.resumeXLabel) setText(els.resumeXBtn, model.resumeXLabel);
+  els.resumeXBtn.hidden = !model.showOpenX;
   els.retryNowBtn.hidden = !model.showRetry;
   els.allowBtn.hidden = !model.showAllow;
 
@@ -393,12 +403,12 @@ function syncStatus(state) {
 }
 
 function describeAge(item) {
-  if (item.ageUnknown) return { text: "Time unknown", ts: null };
+  if (item.ageUnknown) return { text: t("unknownTime"), ts: null };
   const ts = Number.isFinite(item.publishedAt) ? item.publishedAt : item.detectedAt;
   return { text: Lib.formatAge(ts), ts };
 }
 
-const formatAuthor = (item) => (!item.author ? "Unknown author" : item.author.startsWith("@") ? item.author : `@${item.author}`);
+const formatAuthor = (item) => (!item.author ? t("unknownAuthor") : item.author.startsWith("@") ? item.author : `@${item.author}`);
 
 function siteLabelForItem(item, s) {
   const itemHost = hostOfUrl(item.url);
@@ -417,7 +427,7 @@ function buildRow(item, s) {
   const code = get(".code"), open = get(".open");
   Object.assign(code, { href: item.url, textContent: name, title: item.url });
   open.href = item.url;
-  open.setAttribute("aria-label", `Open ${name}`);
+  open.setAttribute("aria-label", t("openLabel", name));
   if (!item.opened) code.tabIndex = -1;
 
   for (const link of [code, open]) {
@@ -428,9 +438,9 @@ function buildRow(item, s) {
         event.preventDefault();
         const hadFocus = document.activeElement === link;
         send({ type: "OPEN_LINK", url: item.url, background: true, key: item.key }).then((res) => {
-          if (!res || res.ok === false) return showFeedback("Could not open the link.", true);
+          if (!res || res.ok === false) return showFeedback(t("openFailed"), true);
           if (!item.opened) { item.opened = true; row.classList.remove("new"); code.tabIndex = 0; if (hadFocus) code.focus(); }
-          showFeedback("Opened in background.");
+          showFeedback(t("openedInBackground"));
           send({ type: "GET_STATE" }).then(render);
         });
         return;
@@ -448,7 +458,7 @@ function buildRow(item, s) {
   const age = describeAge(item), ageEl = get(".age");
   ageEl.textContent = age.text;
   if (age.ts) ageEl.dataset.ts = String(age.ts);
-  else if (!item.opened) ageEl.title = "Not opened automatically, it could be an old post.";
+  else if (!item.opened) ageEl.title = t("unknownTimeHint");
 
   const snippetText = typeof item.snippet === "string" ? item.snippet.trim() : "", snippet = get(".snippet");
   snippet.hidden = !snippetText;
@@ -456,14 +466,14 @@ function buildRow(item, s) {
   if (snippetText) snippet.title = snippetText;
 
   const copy = get(".copy");
-  copy.setAttribute("aria-label", `Copy ${name}`);
+  copy.setAttribute("aria-label", t("copyLabel", name));
   copy.addEventListener("click", async () => {
-    try { await navigator.clipboard.writeText(item.url); showFeedback("Link copied."); }
-    catch { showFeedback("Could not copy the link.", true); }
+    try { await navigator.clipboard.writeText(item.url); showFeedback(t("linkCopied")); }
+    catch { showFeedback(t("copyFailed"), true); }
   });
 
   const post = get(".post"), postUrl = item.postUrl || item.tweetUrl;
-  if (Lib.isSafeHttpsUrl(postUrl)) { post.href = postUrl; post.setAttribute("aria-label", `See post for ${name}`); }
+  if (Lib.isSafeHttpsUrl(postUrl)) { post.href = postUrl; post.setAttribute("aria-label", t("seePostLabel", name)); }
   else { post.classList.add("ghost"); post.setAttribute("aria-hidden", "true"); post.tabIndex = -1; }
   return row;
 }
@@ -492,8 +502,8 @@ function renderHistory(state, view) {
   const list = (Array.isArray(state.history) ? state.history : []).filter((it) => it && Lib.isSafeHttpsUrl(it.url));
   els.found.hidden = list.length === 0;
   els.empty.hidden = list.length > 0 || view === "first";
-  setText(els.foundTitle, `${plural(list.length, "link")} found`);
-  setText(els.empty, s.maxAgeSec > 0 ? `No links yet. Posts older than ${describeDuration(s.maxAgeSec)} are skipped.` : "No links yet.");
+  setText(els.foundTitle, tCount("linksFound", list.length));
+  setText(els.empty, s.maxAgeSec > 0 ? t("noLinksSkipping", describeDuration(s.maxAgeSec)) : t("noLinksYet"));
 
   const signature = JSON.stringify([s.targetPrefix, canonicalAliasesKey(s.aliasPrefixes), list.map((it) => [it.key, it.url, it.opened, it.snippet || ""])]);
   if (signature === shownHistory) return;
@@ -530,10 +540,10 @@ function render(state) {
   if (document.activeElement !== els.intervalSec) els.intervalSec.value = String(s.intervalSec);
   if (document.activeElement !== els.maxAgeSec) els.maxAgeSec.value = String(s.maxAgeSec);
   for (const key of CHECKBOXES) els[key].checked = s[key];
-  els.autoOpen.parentElement.title = s.openInBackground ? "Open the link in a background tab" : "Open the link in a new tab";
+  els.autoOpen.parentElement.title = t(s.openInBackground ? "openInBackgroundTab" : "openInTab");
 
   const seen = Number(state.seenCount) || 0;
-  setText(els.seenText, seen > 0 ? `${plural(seen, "link")} already seen` : "No links seen yet");
+  setText(els.seenText, seen > 0 ? tCount("seenCount", seen) : t("seenNone"));
   els.clearSeenBtn.disabled = seen === 0;
   renderHistory(state, view);
 }
@@ -581,10 +591,8 @@ async function commitTargetPrefixUnlocked(keepAsTyped = false) {
 
   const ok = await updateSettings(patch);
   if (ok && changed) {
-    const base = notifyOnlyDefault
-      ? (wasActive ? "Updated (notify only)." : "Saved (notify only).")
-      : (wasActive ? "Updated. Watching new link." : "Saved. Paused.");
-    showFeedback(`${base}${restoredFilter && !keepDraft ? " Restored saved filter." : ""}`);
+    const base = t(`${wasActive ? "linkUpdated" : "linkSaved"}${notifyOnlyDefault ? "Notify" : ""}`);
+    showFeedback(restoredFilter && !keepDraft ? `${base} ${t("filterRestored")}` : base);
   }
   return ok;
 }
@@ -603,10 +611,7 @@ async function toggleWatchingUnlocked(forceEnable = null) {
   }
   const next = await send({ type: "TOGGLE_ENABLED", enabled: nextEnabled });
   if (!next || next.ok === false) {
-    const err = next && next.reason === "no_access"
-      ? "Allow X access first."
-      : nextEnabled ? "Could not start." : "Could not pause.";
-    return showFeedback(err, true);
+    return showFeedback(t(next && next.reason === "no_access" ? "accessFirst" : nextEnabled ? "startFailed" : "pauseFailed"), true);
   }
   render(next);
 }
@@ -623,7 +628,7 @@ function onStartOrToggleClick(button) {
     }
     if (filterEditorOpen) {
       const check = Lib.validateQueryFilter(els.filterInput.value.trim());
-      if (!check.ok) { setFilterError(check.error || "Invalid filter."); els.filterInput.focus(); return; }
+      if (!check.ok) { setFilterError(check.error || t("filterInvalid")); els.filterInput.focus(); return; }
     }
     return requestXAccess(button, { onGranted: () => enqueueAction(() => toggleWatchingUnlocked(true)) });
   }
@@ -632,12 +637,12 @@ function onStartOrToggleClick(button) {
 
 function bindMainControls() {
   for (const button of [els.toggleBtn, els.startBtn]) button.addEventListener("click", () => onStartOrToggleClick(button));
-  els.stopBtn.addEventListener("click", () => runOnce(els.stopBtn, () => sendAndRender({ type: "TOGGLE_ENABLED", enabled: false }, "Could not pause.")));
-  els.resumeXBtn.addEventListener("click", () => runOnce(els.resumeXBtn, () => sendAndRender({ type: "OPEN_OR_FOCUS_SEARCH", enable: true }, "Could not open X search.")));
-  els.openSearchBtn.addEventListener("click", () => runOnce(els.openSearchBtn, () => sendAndRender({ type: "OPEN_OR_FOCUS_SEARCH", enable: false }, "Could not open X search.")));
-  els.retryNowBtn.addEventListener("click", () => runOnce(els.retryNowBtn, () => sendAndRender({ type: "RETRY_NOW" }, "Could not retry.", "Checking again now.")));
+  els.stopBtn.addEventListener("click", () => runOnce(els.stopBtn, () => sendAndRender({ type: "TOGGLE_ENABLED", enabled: false }, t("pauseFailed"))));
+  els.resumeXBtn.addEventListener("click", () => runOnce(els.resumeXBtn, () => sendAndRender({ type: "OPEN_OR_FOCUS_SEARCH", enable: true }, t("openSearchFailed"))));
+  els.openSearchBtn.addEventListener("click", () => runOnce(els.openSearchBtn, () => sendAndRender({ type: "OPEN_OR_FOCUS_SEARCH", enable: false }, t("openSearchFailed"))));
+  els.retryNowBtn.addEventListener("click", () => runOnce(els.retryNowBtn, () => sendAndRender({ type: "RETRY_NOW" }, t("retryFailed"), t("retrying"))));
   els.allowBtn.addEventListener("click", () => requestXAccess(els.allowBtn, {
-    grantedText: "Access allowed.",
+    grantedText: t("accessAllowed"),
     onGranted: async () => {
       const next = await send({ type: "TOGGLE_ENABLED", enabled: true });
       render(next && next.ok !== false ? next : currentState);
@@ -685,7 +690,7 @@ function bindFilterControls() {
   els.addFilterBtn.addEventListener("click", () => openFilterEditor(false));
   els.editFilterBtn.addEventListener("click", () => openFilterEditor(true));
   els.clearFilterBtn.addEventListener("click", () => runOnce(els.clearFilterBtn, async () => {
-    if (await updateSettings({ queryFilter: "" })) showFeedback("Filter cleared.");
+    if (await updateSettings({ queryFilter: "" })) showFeedback(t("filterCleared"));
   }));
   els.applyFilterBtn.addEventListener("click", applyFilter);
   els.cancelFilterBtn.addEventListener("click", () => closeFilterEditor({ restoreFocus: true }));
@@ -696,7 +701,7 @@ function bindFilterControls() {
 function bindSettingsControls() {
   els.openSettingsBtn.addEventListener("click", () => showSettings(true));
   els.closeSettingsBtn.addEventListener("click", () => showSettings(false));
-  for (const [key, fmt] of [["intervalSec", (v) => `Checking every ${v} seconds.`], ["maxAgeSec", () => "Saved."]]) {
+  for (const [key, fmt] of [["intervalSec", (v) => t("intervalSaved", v)], ["maxAgeSec", () => t("saved")]]) {
     els[key].addEventListener("change", async () => {
       const raw = els[key].value.trim();
       if (raw === "") { if (currentState && currentState.settings) els[key].value = String(currentState.settings[key]); return; }
@@ -713,13 +718,13 @@ function bindSettingsControls() {
   }
   els.testAlertBtn.addEventListener("click", () => runOnce(els.testAlertBtn, async () => {
     const res = await send({ type: "TEST_ALERT" });
-    if (!res || (!res.soundOk && !res.notificationOk)) showFeedback("The alert failed. Check the browser's permissions.", true);
-    else if (res.soundOk && res.notificationOk) showFeedback("Sent. Nothing on screen? Check Do Not Disturb and browser notifications.");
-    else if (res.soundOk) showFeedback("Sound played, but notifications are blocked.", true);
-    else showFeedback("Notification sent, but the sound could not play.", true);
+    if (!res || (!res.soundOk && !res.notificationOk)) showFeedback(t("alertFailed"), true);
+    else if (res.soundOk && res.notificationOk) showFeedback(t("alertSent"));
+    else if (res.soundOk) showFeedback(t("alertNoNotification"), true);
+    else showFeedback(t("alertNoSound"), true);
   }));
-  els.clearSeenBtn.addEventListener("click", () => runOnce(els.clearSeenBtn, () => sendAndRender({ type: "CLEAR_SEEN" }, "Could not clear seen links.", "Done. Links already seen can come up again.")));
-  els.clearHistoryBtn.addEventListener("click", () => runOnce(els.clearHistoryBtn, () => sendAndRender({ type: "CLEAR_HISTORY" }, "Could not clear the list.", "List cleared.")));
+  els.clearSeenBtn.addEventListener("click", () => runOnce(els.clearSeenBtn, () => sendAndRender({ type: "CLEAR_SEEN" }, t("seenClearFailed"), t("seenCleared"))));
+  els.clearHistoryBtn.addEventListener("click", () => runOnce(els.clearHistoryBtn, () => sendAndRender({ type: "CLEAR_HISTORY" }, t("listClearFailed"), t("listCleared"))));
 }
 
 function bindRuntimeMessages() {
@@ -731,6 +736,7 @@ function bindRuntimeMessages() {
 }
 
 async function init() {
+  translatePage();
   buildPicker();
   bindMainControls();
   bindAddressAndMenu();

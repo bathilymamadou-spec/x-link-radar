@@ -1,47 +1,39 @@
-# Privacy Policy — X Link Radar
+# X Link Radar privacy policy
 
-_Effective date: December 25, 2026 · Applies to X Link Radar v1.2.0_
+_Effective December 25, 2026, for version 1.3.0_
 
-**Short version:** 100% local. No developer server. No analytics. No tracking. No ads. Extension pages make **zero outbound network requests** (`default-src 'none'`), and Firefox manifests explicitly declare `data_collection_permissions: { required: ["none"] }`.
+X Link Radar has no server and collects nothing about you. It has no analytics, crash reports or ads. What it saves stays in your browser. The only sites involved are X, where it searches, and the sites of the links you open.
 
-## What stays on your computer
+## What it saves on your computer
 
-X Link Radar stores the following locally using your browser's extension storage (`chrome.storage.local` / `browser.storage.local`):
+- Your settings, including the link you're looking for and your filters.
+- The links it has already seen, up to 1,000, so it doesn't open the same one twice. **Forget** in the settings erases them.
+- The last 50 links it found. For each one, it keeps the author's handle, the address and time of the post, and up to 140 characters of its text. **Clear** in the popup erases them.
 
-- **Settings and preferences:** your watched link prefix, remembered filters per link prefix (keywords, phrases, exclusions, `from:@handle`, `lang:xx`), check interval, freshness window, alert toggles (open, background tab, sound, notification), pause-after-open and quote-ignore options, and rate-limit cooldown state.
-- **Seen links:** identifiers of links the extension has already handled so the same link is not opened twice. Clicking **Forget** clears this list.
-- **Recent history:** the last **50** matched links along with their post metadata and short text snippets so you can inspect context before clicking. Clicking **Clear** deletes this history.
+While the browser is open, it also remembers a few temporary things, such as which tab it's watching and which accounts' links it opened recently. They're gone when you close the browser.
 
-None of this data ever leaves your device.
+Uninstalling the extension deletes everything it saved.
 
-## Network isolation & Content Security Policy
+## What other sites see
 
-- Extension pages (the popup, background script/service worker, and Chrome offscreen audio page) run under a strict Content Security Policy:
-  `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'`
-- No `connect-src` is granted, so extension pages cannot make outbound network requests to any server.
-- In Firefox, the manifest declares `browser_specific_settings.gecko.data_collection_permissions: { required: ["none"] }`, confirming no personal or telemetry data is collected or transmitted.
+**X** gets the search, which contains the link you're looking for and your filter, just as if you'd typed it yourself. The extension reloads that search regularly in a tab where you're signed in.
 
-## X (Twitter) session and permissions
+**The sites you open** see a normal visit from your browser. When **Open it** is ticked, the extension can open a link without you clicking it. Untick it if you'd rather choose yourself.
 
-- X Link Radar requests host access to `https://x.com/*` and `https://twitter.com/*` strictly to read search results on X tabs opened for watching and display a small corner status bar when watching is active.
-- Your X login session stays strictly between your browser and X. The extension never reads, stores, or transmits your credentials or cookies, never accesses unrelated tabs, and never modifies or posts content on your behalf.
+## What it can access
 
-## Page-world script boundary (`world: "MAIN"`)
+The extension only asks for access to `x.com` and `twitter.com`. It loads on every page there, but it only looks for links on search pages for the link you've chosen. It reads the posts on the page and the results X sends to it, and adds a small bar at the bottom.
 
-Two small read-only scripts (`src/lib/graphql-parser.js` and `src/main-hook.js`) run in the page's JavaScript world (`world: "MAIN"`) on `x.com` and `twitter.com` only. They inspect responses X already fetches for your search tab to extract matching link candidates (URL, author handle, timestamp, and snippet) and pass them to the extension's isolated content script via bounded messages. They cannot read extension storage, cannot call browser extension APIs, and never send data off your device.
+It can reload the search and click X's "Show new posts" button. It doesn't post, like, follow or send messages, and it doesn't read your password or cookies.
 
-## Data sharing, retention, and deletion
+## For the technically curious
 
-- X Link Radar does **not** collect, sell, rent, or share personal data, and includes **no** analytics, telemetry, crash reporting, or advertising SDKs.
-- Local data remains on your device until you clear it (**Clear** for the last 50 links/snippets, **Forget** for seen links) or uninstall the extension, which removes all stored data.
+- The popup and background pages run under a content security policy that blocks network requests: `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'`.
+- Two scripts, [main-hook.js](extension/src/main-hook.js) and [graphql-parser.js](extension/src/lib/graphql-parser.js), run inside X's own pages (`world: "MAIN"`). They read a copy of the search results and post pages X loads, and pass the posts and links to the rest of the extension. They make no requests of their own and can't reach the extension's storage.
+- The Firefox version declares that it collects no data (`data_collection_permissions: { required: ["none"] }`).
 
-## Trademarks
+## Questions
 
-X Link Radar is an independent open-source project and is not affiliated with or endorsed by X Corp., Apple, Anthropic, Google, Luma, Partiful, or Discord.
+Open an issue on [GitHub](https://github.com/bathilymamadou-spec/x-link-radar/issues). All the [code](https://github.com/bathilymamadou-spec/x-link-radar) is public under the MIT License.
 
-## Contact and source code
-
-All source code is public under the MIT License:
-
-- Repository: [https://github.com/bathilymamadou-spec/x-link-radar](https://github.com/bathilymamadou-spec/x-link-radar)
-- Questions or privacy reports: [GitHub Issues](https://github.com/bathilymamadou-spec/x-link-radar/issues)
+X Link Radar is an independent project. It isn't affiliated with or endorsed by X Corp., Apple, Anthropic, Google, Luma, Partiful or Discord.

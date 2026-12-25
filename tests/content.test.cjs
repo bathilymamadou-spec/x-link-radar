@@ -5,6 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { makeI18n } = require("./i18n-mock.cjs");
 
 const EXT_ROOT = path.resolve(__dirname, "../extension");
 const MATCHER_SRC = fs.readFileSync(path.join(EXT_ROOT, "src/lib/matcher.js"), "utf8");
@@ -449,6 +450,7 @@ function createContentHarness({
   let stateResponse = initialState || defaultState;
 
   const chrome = {
+    i18n: makeI18n(),
     runtime: {
       id: "test-ext-id",
       lastError: null,

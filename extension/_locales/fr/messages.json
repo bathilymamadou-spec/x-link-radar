@@ -1,0 +1,605 @@
+{
+  "extDescription": {
+    "message": "Surveille X et repère les pass Claude, bêtas TestFlight, événements Luma et liens d'invitation dès leur publication."
+  },
+  "htmlLang": {
+    "message": "fr"
+  },
+  "openXTab": {
+    "message": "Ouvrir l'onglet X"
+  },
+  "settings": {
+    "message": "Paramètres"
+  },
+  "startWatching": {
+    "message": "Lancer la surveillance"
+  },
+  "pause": {
+    "message": "Pause"
+  },
+  "resume": {
+    "message": "Reprendre"
+  },
+  "retryNow": {
+    "message": "Réessayer"
+  },
+  "allowAccess": {
+    "message": "Autoriser l'accès"
+  },
+  "linkToLookFor": {
+    "message": "Lien à surveiller"
+  },
+  "linkStart": {
+    "message": "Début du lien à surveiller"
+  },
+  "linksToLookFor": {
+    "message": "Liens à surveiller"
+  },
+  "chooseLink": {
+    "message": "Choisir un lien"
+  },
+  "pasteHint": {
+    "message": "Collez le début du lien, sans le code à la fin."
+  },
+  "yes": {
+    "message": "Oui"
+  },
+  "noKeepIt": {
+    "message": "Non, le garder"
+  },
+  "firstStartHint": {
+    "message": "Ouvre un onglet de recherche X et le vérifie en arrière-plan. Laissez-le ouvert."
+  },
+  "clear": {
+    "message": "Effacer"
+  },
+  "whenFound": {
+    "message": "Lien trouvé :"
+  },
+  "openIt": {
+    "message": "Ouvrir"
+  },
+  "sound": {
+    "message": "Son"
+  },
+  "notify": {
+    "message": "Notification"
+  },
+  "openInTab": {
+    "message": "Ouvrir le lien dans un nouvel onglet"
+  },
+  "openInBackgroundTab": {
+    "message": "Ouvrir le lien dans un onglet en arrière-plan"
+  },
+  "notifyHint": {
+    "message": "Afficher une notification sur le bureau"
+  },
+  "opened": {
+    "message": "Ouvert"
+  },
+  "open": {
+    "message": "Ouvrir"
+  },
+  "copyLink": {
+    "message": "Copier le lien"
+  },
+  "seePost": {
+    "message": "Voir le post"
+  },
+  "presetClaude": {
+    "message": "Pass Claude"
+  },
+  "presetClaudeHint": {
+    "message": "Essais Pro de 7 jours"
+  },
+  "presetTestflight": {
+    "message": "TestFlight"
+  },
+  "presetTestflightHint": {
+    "message": "Bêtas iOS et macOS"
+  },
+  "presetLuma": {
+    "message": "Événements Luma"
+  },
+  "presetLumaHint": {
+    "message": "Événements et démos"
+  },
+  "presetOther": {
+    "message": "Autre lien"
+  },
+  "presetOtherHint": {
+    "message": "N'importe quel site"
+  },
+  "presetOtherMenu": {
+    "message": "Autre lien…"
+  },
+  "addFilter": {
+    "message": "Ajouter un filtre"
+  },
+  "edit": {
+    "message": "Modifier"
+  },
+  "clearFilter": {
+    "message": "Effacer le filtre"
+  },
+  "filterPosts": {
+    "message": "Filtrer les posts"
+  },
+  "filterPlaceholder": {
+    "message": "ex. Paris, Montréal"
+  },
+  "apply": {
+    "message": "Appliquer"
+  },
+  "cancel": {
+    "message": "Annuler"
+  },
+  "cancelFilterEdit": {
+    "message": "Annuler la modification du filtre"
+  },
+  "filterHint": {
+    "message": "Virgule = OU · accents ignorés · -mot · from:@compte · lang:xx"
+  },
+  "filterLabel": {
+    "message": "Filtre : $1"
+  },
+  "filterSaved": {
+    "message": "Filtre enregistré."
+  },
+  "filterCleared": {
+    "message": "Filtre effacé."
+  },
+  "filterRestored": {
+    "message": "Filtre enregistré rétabli."
+  },
+  "filterSaveFailed": {
+    "message": "Impossible d'enregistrer le filtre."
+  },
+  "filterInvalid": {
+    "message": "Filtre incorrect."
+  },
+  "filterNotText": {
+    "message": "Le filtre doit être du texte."
+  },
+  "filterBadChars": {
+    "message": "Le filtre contient des caractères invisibles non pris en charge."
+  },
+  "filterTooLong": {
+    "message": "Le filtre ne peut pas dépasser $1 caractères."
+  },
+  "filterTooManyTerms": {
+    "message": "Le filtre ne peut pas dépasser $1 termes."
+  },
+  "filterOpenQuote": {
+    "message": "Il manque un guillemet dans le filtre."
+  },
+  "filterEmptyQuote": {
+    "message": "Il n'y a rien entre les guillemets."
+  },
+  "filterStrayQuote": {
+    "message": "Un guillemet est mal placé dans le filtre."
+  },
+  "filterLoneMinus": {
+    "message": "Il manque un mot après « - »."
+  },
+  "filterBlockedOperator": {
+    "message": "« $1: » n'est pas autorisé dans un filtre."
+  },
+  "filterUnknownOperator": {
+    "message": "« $1: » n'est pas pris en charge."
+  },
+  "filterBadHandle": {
+    "message": "Le compte après « from: » est incorrect."
+  },
+  "filterBadLang": {
+    "message": "Le code de langue après « lang: » est incorrect."
+  },
+  "filterBadMention": {
+    "message": "La mention « $1 » est incorrecte."
+  },
+  "filterIncompleteTag": {
+    "message": "Il manque un mot après « $1 »."
+  },
+  "filterNestedParens": {
+    "message": "Les parenthèses imbriquées ne sont pas prises en charge."
+  },
+  "filterEmptyParens": {
+    "message": "Il n'y a rien entre les parenthèses."
+  },
+  "filterOpenParen": {
+    "message": "Il manque une parenthèse fermante."
+  },
+  "filterCloseParen": {
+    "message": "Il manque une parenthèse ouvrante."
+  },
+  "filterDanglingComma": {
+    "message": "Il manque un mot après la virgule."
+  },
+  "filterDanglingOr": {
+    "message": "Il manque un mot après « OR »."
+  },
+  "filterMisplacedComma": {
+    "message": "Une virgule est mal placée."
+  },
+  "filterMisplacedOr": {
+    "message": "Un « OR » est mal placé."
+  },
+  "filterMisplacedSeparator": {
+    "message": "Un séparateur est mal placé."
+  },
+  "paused": {
+    "message": "En pause"
+  },
+  "watching": {
+    "message": "Surveillance active"
+  },
+  "waitingForX": {
+    "message": "En attente de X"
+  },
+  "signInToX": {
+    "message": "Connectez-vous à X"
+  },
+  "notWatching": {
+    "message": "Surveillance arrêtée"
+  },
+  "noXAccess": {
+    "message": "Pas d'accès à X"
+  },
+  "chooseLinkFirst": {
+    "message": "Choisissez un lien"
+  },
+  "pausedAfterOpening": {
+    "message": "Le lien $1 a été ouvert."
+  },
+  "nextCheckIn": {
+    "message": "Vérification dans $1 s"
+  },
+  "checkingNow": {
+    "message": "Vérification en cours"
+  },
+  "stopsAfterOne": {
+    "message": "arrêt après 1 lien"
+  },
+  "watchingAgainIn": {
+    "message": "Reprise dans $1"
+  },
+  "noticeBlocked": {
+    "message": "Sans cet accès, l'extension s'arrête à chaque rechargement de X."
+  },
+  "noticeAuth": {
+    "message": "La recherche X ne marche que si vous êtes connecté."
+  },
+  "noticeLost": {
+    "message": "L'onglet X a quitté la page de recherche. Vérifiez que vous êtes connecté à X, puis reprenez."
+  },
+  "noticeWaiting": {
+    "message": "X limite la fréquence des recherches."
+  },
+  "notAnswering": {
+    "message": "L'extension ne répond pas. Fermez cette fenêtre et rouvrez-la."
+  },
+  "accessDenied": {
+    "message": "Accès refusé. Vous pouvez aussi l'autoriser dans les permissions de l'extension."
+  },
+  "accessAllowed": {
+    "message": "Accès autorisé."
+  },
+  "accessFirst": {
+    "message": "Autorisez d'abord l'accès à X."
+  },
+  "saveFailed": {
+    "message": "Impossible d'enregistrer les paramètres."
+  },
+  "startFailed": {
+    "message": "Impossible de lancer la surveillance."
+  },
+  "pauseFailed": {
+    "message": "Impossible de mettre en pause."
+  },
+  "openSearchFailed": {
+    "message": "Impossible d'ouvrir la recherche X."
+  },
+  "retryFailed": {
+    "message": "Impossible de réessayer."
+  },
+  "retrying": {
+    "message": "Nouvelle vérification en cours."
+  },
+  "openFailed": {
+    "message": "Impossible d'ouvrir le lien."
+  },
+  "openedInBackground": {
+    "message": "Ouvert en arrière-plan."
+  },
+  "linkCopied": {
+    "message": "Lien copié."
+  },
+  "copyFailed": {
+    "message": "Impossible de copier le lien."
+  },
+  "shortLinkError": {
+    "message": "Les liens courts cachent le vrai site, ils ne peuvent donc pas être surveillés."
+  },
+  "notLinkError": {
+    "message": "Ce n'est pas le début d'un lien. Essayez par exemple claude.ai/referral/ ou example.com/invite/"
+  },
+  "suggestShorter": {
+    "message": "Ce lien semble contenir un code, donc seul ce lien serait trouvé. Chercher plutôt $1 ?"
+  },
+  "nowWatching": {
+    "message": "Surveillance active : $1."
+  },
+  "nowWatchingNotify": {
+    "message": "Surveillance active : $1 (notification seule)."
+  },
+  "presetSaved": {
+    "message": "Choix enregistré : $1. En pause."
+  },
+  "presetSavedNotify": {
+    "message": "Choix enregistré : $1 (notification seule)."
+  },
+  "linkUpdated": {
+    "message": "Lien modifié. Surveillance active."
+  },
+  "linkUpdatedNotify": {
+    "message": "Lien modifié (notification seule)."
+  },
+  "linkSaved": {
+    "message": "Lien enregistré. En pause."
+  },
+  "linkSavedNotify": {
+    "message": "Lien enregistré (notification seule)."
+  },
+  "invalidPrefix": {
+    "message": "Le début du lien est incorrect."
+  },
+  "aliasNotList": {
+    "message": "Les autres débuts de lien doivent former une liste."
+  },
+  "aliasInvalid": {
+    "message": "Un autre début de lien est incorrect."
+  },
+  "aliasTooMany": {
+    "message": "Pas plus de $1 autres débuts de lien."
+  },
+  "linksFound_one": {
+    "message": "$1 lien trouvé"
+  },
+  "linksFound_other": {
+    "message": "$1 liens trouvés"
+  },
+  "noLinksYet": {
+    "message": "Aucun lien pour l'instant."
+  },
+  "noLinksSkipping": {
+    "message": "Aucun lien. Les posts de plus de $1 sont ignorés."
+  },
+  "hours_one": {
+    "message": "$1 heure"
+  },
+  "hours_other": {
+    "message": "$1 heures"
+  },
+  "minutes_one": {
+    "message": "$1 minute"
+  },
+  "minutes_other": {
+    "message": "$1 minutes"
+  },
+  "seconds_one": {
+    "message": "$1 seconde"
+  },
+  "seconds_other": {
+    "message": "$1 secondes"
+  },
+  "openLabel": {
+    "message": "Ouvrir $1"
+  },
+  "copyLabel": {
+    "message": "Copier $1"
+  },
+  "seePostLabel": {
+    "message": "Voir le post de $1"
+  },
+  "unknownAuthor": {
+    "message": "Auteur inconnu"
+  },
+  "unknownTime": {
+    "message": "Date inconnue"
+  },
+  "unknownTimeHint": {
+    "message": "Pas ouvert automatiquement, le post est peut-être ancien."
+  },
+  "unknownAge": {
+    "message": "date inconnue"
+  },
+  "ageNow": {
+    "message": "à l'instant"
+  },
+  "ageSeconds": {
+    "message": "il y a $1 s"
+  },
+  "ageMinutes": {
+    "message": "il y a $1 min"
+  },
+  "ageHours": {
+    "message": "il y a $1 h"
+  },
+  "ageDays": {
+    "message": "il y a $1 j"
+  },
+  "shortSeconds": {
+    "message": "$1 s"
+  },
+  "shortMinutes": {
+    "message": "$1 min"
+  },
+  "shortMinutesSeconds": {
+    "message": "$1 min $2 s"
+  },
+  "back": {
+    "message": "Retour"
+  },
+  "behavior": {
+    "message": "Comportement"
+  },
+  "setBackground": {
+    "message": "Ouvrir les liens en arrière-plan"
+  },
+  "setBackgroundHint": {
+    "message": "Vous restez sur l'onglet en cours"
+  },
+  "setPauseAfter": {
+    "message": "Mettre en pause après un lien ouvert"
+  },
+  "setIgnoreQuoted": {
+    "message": "Ignorer les posts cités"
+  },
+  "setInterval": {
+    "message": "Vérifier toutes les"
+  },
+  "setIntervalHint": {
+    "message": "De 20 à 120"
+  },
+  "secondsUnit": {
+    "message": "secondes"
+  },
+  "setMaxAge": {
+    "message": "Ignorer les posts de plus de"
+  },
+  "setMaxAgeHint": {
+    "message": "0 pour tout garder, 3600 au plus"
+  },
+  "alertsAndData": {
+    "message": "Alertes et données"
+  },
+  "soundAndNotification": {
+    "message": "Son et notification"
+  },
+  "testAlert": {
+    "message": "Tester l'alerte"
+  },
+  "seenNone": {
+    "message": "Aucun lien déjà vu"
+  },
+  "seenCount_one": {
+    "message": "$1 lien déjà vu"
+  },
+  "seenCount_other": {
+    "message": "$1 liens déjà vus"
+  },
+  "seenHint": {
+    "message": "Un lien déjà vu ne s'ouvre jamais deux fois"
+  },
+  "forget": {
+    "message": "Oublier"
+  },
+  "forgetLabel": {
+    "message": "Oublier les liens déjà vus"
+  },
+  "intervalSaved": {
+    "message": "Vérification toutes les $1 secondes."
+  },
+  "saved": {
+    "message": "Enregistré."
+  },
+  "alertFailed": {
+    "message": "L'alerte a échoué. Vérifiez les permissions du navigateur."
+  },
+  "alertSent": {
+    "message": "Envoyé. Rien à l'écran ? Vérifiez le mode Ne pas déranger et les notifications du navigateur."
+  },
+  "alertNoNotification": {
+    "message": "Le son fonctionne, mais les notifications sont bloquées."
+  },
+  "alertNoSound": {
+    "message": "Notification envoyée, mais le son n'a pas pu être joué."
+  },
+  "seenCleared": {
+    "message": "C'est fait. Les liens déjà vus peuvent réapparaître."
+  },
+  "seenClearFailed": {
+    "message": "Impossible d'oublier les liens déjà vus."
+  },
+  "listCleared": {
+    "message": "Liste effacée."
+  },
+  "listClearFailed": {
+    "message": "Impossible d'effacer la liste."
+  },
+  "barStart": {
+    "message": "Lancer"
+  },
+  "barWatchThisTab": {
+    "message": "Surveiller cet onglet"
+  },
+  "barNotThisTab": {
+    "message": "Onglet non surveillé"
+  },
+  "barSwitchToLatest": {
+    "message": "Passer à Récent"
+  },
+  "barCheckNow": {
+    "message": "Vérifier maintenant"
+  },
+  "barMinimize": {
+    "message": "Réduire"
+  },
+  "barExpand": {
+    "message": "Agrandir"
+  },
+  "barLinks_one": {
+    "message": "$1 lien"
+  },
+  "barLinks_other": {
+    "message": "$1 liens"
+  },
+  "barChecksLeft_one": {
+    "message": "$1 vérification restante"
+  },
+  "barChecksLeft_other": {
+    "message": "$1 vérifications restantes"
+  },
+  "notifTitle": {
+    "message": "Nouveau lien"
+  },
+  "notifTitleFrom": {
+    "message": "Nouveau lien de @$1"
+  },
+  "notifAgeUnknown": {
+    "message": "$1, date inconnue"
+  },
+  "notifTestTitle": {
+    "message": "Test de X Link Radar"
+  },
+  "notifTestBody": {
+    "message": "Les notifications fonctionnent."
+  },
+  "notifOpenLink": {
+    "message": "Ouvrir le lien"
+  },
+  "notifViewPost": {
+    "message": "Voir le post"
+  },
+  "toolbarTitle": {
+    "message": "X Link Radar : $1"
+  },
+  "toolbarPaused": {
+    "message": "en pause"
+  },
+  "toolbarWatching": {
+    "message": "surveillance active"
+  },
+  "toolbarNoAccess": {
+    "message": "accès à X requis"
+  },
+  "toolbarSignIn": {
+    "message": "connectez-vous à X pour continuer"
+  },
+  "toolbarTabGone": {
+    "message": "surveillance arrêtée, l'onglet X n'est plus là"
+  },
+  "toolbarWaiting": {
+    "message": "en attente, X limite les recherches"
+  }
+}

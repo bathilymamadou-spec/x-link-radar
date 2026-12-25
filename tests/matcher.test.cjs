@@ -3,6 +3,9 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 
+const { makeI18n } = require("./i18n-mock.cjs");
+
+globalThis.chrome = { i18n: makeI18n() };
 const Lib = require("../extension/src/lib/matcher.js");
 const GraphQL = require("../extension/src/lib/graphql-parser.js");
 
@@ -643,18 +646,12 @@ describe("v2 presets, defaults, aliases, and target specs", () => {
     for (const p of Lib.PRESETS) {
       assert.equal("filterHint" in p, false, p.id);
     }
-    assert.equal(Lib.PRESETS[0].label, "Claude Pass");
     assert.equal(Lib.PRESETS[0].prefix, "claude.ai/referral/");
-    assert.equal(Lib.PRESETS[0].subtitle, "7-day Pro trials");
     assert.deepEqual(Lib.PRESETS[0].defaults, { autoOpen: true, maxAgeSec: 120 });
-    assert.equal(Lib.PRESETS[1].label, "TestFlight");
     assert.equal(Lib.PRESETS[1].prefix, "testflight.apple.com/join/");
-    assert.equal(Lib.PRESETS[1].subtitle, "iOS & macOS betas");
     assert.deepEqual(Lib.PRESETS[1].defaults, { autoOpen: true, maxAgeSec: 600 });
-    assert.equal(Lib.PRESETS[2].label, "Luma Events");
     assert.equal(Lib.PRESETS[2].prefix, "lu.ma/");
     assert.deepEqual(Lib.PRESETS[2].aliases, ["luma.com/"]);
-    assert.equal(Lib.PRESETS[2].subtitle, "Events & demos");
     assert.equal(Lib.PRESETS[2].minTokenLen, 3);
     assert.deepEqual(Lib.PRESETS[2].defaults, { autoOpen: false, maxAgeSec: 3600 });
     assert.equal(Lib.PRESETS[2].reservedTokens instanceof Set, true);

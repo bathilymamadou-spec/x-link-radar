@@ -1,0 +1,626 @@
+{
+  "extDescription": {
+    "message": "Watches X for fresh Claude passes, TestFlight betas, Luma events, and invite links the moment they're posted."
+  },
+  "htmlLang": {
+    "message": "en",
+    "description": "Language code of this file, used for the popup's lang attribute."
+  },
+  "openXTab": {
+    "message": "Open X tab"
+  },
+  "settings": {
+    "message": "Settings"
+  },
+  "startWatching": {
+    "message": "Start watching"
+  },
+  "pause": {
+    "message": "Pause"
+  },
+  "resume": {
+    "message": "Resume"
+  },
+  "retryNow": {
+    "message": "Retry now"
+  },
+  "allowAccess": {
+    "message": "Allow access"
+  },
+  "linkToLookFor": {
+    "message": "Link to look for"
+  },
+  "linkStart": {
+    "message": "Start of the link to look for"
+  },
+  "linksToLookFor": {
+    "message": "Links to look for"
+  },
+  "chooseLink": {
+    "message": "Choose a link"
+  },
+  "pasteHint": {
+    "message": "Paste the start of the link, without the code at the end."
+  },
+  "yes": {
+    "message": "Yes"
+  },
+  "noKeepIt": {
+    "message": "No, keep it"
+  },
+  "firstStartHint": {
+    "message": "Opens an X search tab and checks it in the background. Keep it open."
+  },
+  "clear": {
+    "message": "Clear"
+  },
+  "whenFound": {
+    "message": "When found",
+    "description": "Label before the checkboxes Open it, Sound and Notify."
+  },
+  "openIt": {
+    "message": "Open it"
+  },
+  "sound": {
+    "message": "Sound"
+  },
+  "notify": {
+    "message": "Notify"
+  },
+  "openInTab": {
+    "message": "Open the link in a new tab"
+  },
+  "openInBackgroundTab": {
+    "message": "Open the link in a background tab"
+  },
+  "notifyHint": {
+    "message": "Show a desktop notification"
+  },
+  "opened": {
+    "message": "Opened"
+  },
+  "open": {
+    "message": "Open"
+  },
+  "copyLink": {
+    "message": "Copy link"
+  },
+  "seePost": {
+    "message": "See post"
+  },
+  "presetClaude": {
+    "message": "Claude Pass"
+  },
+  "presetClaudeHint": {
+    "message": "7-day Pro trials"
+  },
+  "presetTestflight": {
+    "message": "TestFlight"
+  },
+  "presetTestflightHint": {
+    "message": "iOS & macOS betas"
+  },
+  "presetLuma": {
+    "message": "Luma Events"
+  },
+  "presetLumaHint": {
+    "message": "Events & demos"
+  },
+  "presetOther": {
+    "message": "Another link"
+  },
+  "presetOtherHint": {
+    "message": "Any site prefix"
+  },
+  "presetOtherMenu": {
+    "message": "Another link…"
+  },
+  "addFilter": {
+    "message": "Add filter"
+  },
+  "edit": {
+    "message": "Edit"
+  },
+  "clearFilter": {
+    "message": "Clear filter"
+  },
+  "filterPosts": {
+    "message": "Filter posts"
+  },
+  "filterPlaceholder": {
+    "message": "e.g. San Francisco, New York"
+  },
+  "apply": {
+    "message": "Apply"
+  },
+  "cancel": {
+    "message": "Cancel"
+  },
+  "cancelFilterEdit": {
+    "message": "Cancel filter edit"
+  },
+  "filterHint": {
+    "message": "Commas = OR · ignores accents · -word · from:@handle · lang:xx"
+  },
+  "filterLabel": {
+    "message": "Filter: $1",
+    "description": "$1 is the filter as typed."
+  },
+  "filterSaved": {
+    "message": "Filter saved."
+  },
+  "filterCleared": {
+    "message": "Filter cleared."
+  },
+  "filterRestored": {
+    "message": "Restored saved filter."
+  },
+  "filterSaveFailed": {
+    "message": "Could not save filter."
+  },
+  "filterInvalid": {
+    "message": "Invalid filter."
+  },
+  "filterNotText": {
+    "message": "Filter must be text."
+  },
+  "filterBadChars": {
+    "message": "Filter contains unsupported control or invisible characters."
+  },
+  "filterTooLong": {
+    "message": "Filter must be $1 characters or fewer."
+  },
+  "filterTooManyTerms": {
+    "message": "Filter must have $1 terms or fewer."
+  },
+  "filterOpenQuote": {
+    "message": "Unbalanced quotation mark in filter."
+  },
+  "filterEmptyQuote": {
+    "message": "Empty quoted phrase in filter."
+  },
+  "filterStrayQuote": {
+    "message": "Unexpected quotation mark in filter."
+  },
+  "filterLoneMinus": {
+    "message": "Incomplete exclusion '-' in filter."
+  },
+  "filterBlockedOperator": {
+    "message": "Operator '$1:' is not allowed in filter."
+  },
+  "filterUnknownOperator": {
+    "message": "Unsupported operator '$1:'."
+  },
+  "filterBadHandle": {
+    "message": "Invalid handle for 'from:'."
+  },
+  "filterBadLang": {
+    "message": "Invalid language code for 'lang:'."
+  },
+  "filterBadMention": {
+    "message": "Invalid mention '$1'."
+  },
+  "filterIncompleteTag": {
+    "message": "Incomplete '$1' token in filter."
+  },
+  "filterNestedParens": {
+    "message": "Nested parentheses are not supported in filter."
+  },
+  "filterEmptyParens": {
+    "message": "Empty parentheses in filter."
+  },
+  "filterOpenParen": {
+    "message": "Unbalanced '(' in filter."
+  },
+  "filterCloseParen": {
+    "message": "Unbalanced ')' in filter."
+  },
+  "filterDanglingComma": {
+    "message": "Dangling comma in filter."
+  },
+  "filterDanglingOr": {
+    "message": "Dangling 'OR' in filter."
+  },
+  "filterMisplacedComma": {
+    "message": "Misplaced comma in filter."
+  },
+  "filterMisplacedOr": {
+    "message": "Misplaced 'OR' in filter."
+  },
+  "filterMisplacedSeparator": {
+    "message": "Misplaced separator in filter."
+  },
+  "paused": {
+    "message": "Paused"
+  },
+  "watching": {
+    "message": "Watching"
+  },
+  "waitingForX": {
+    "message": "Waiting for X"
+  },
+  "signInToX": {
+    "message": "Sign in to X"
+  },
+  "notWatching": {
+    "message": "Not watching"
+  },
+  "noXAccess": {
+    "message": "No access to X"
+  },
+  "chooseLinkFirst": {
+    "message": "Choose a link to look for"
+  },
+  "pausedAfterOpening": {
+    "message": "Paused after opening $1.",
+    "description": "$1 is the code of the link."
+  },
+  "nextCheckIn": {
+    "message": "Next check in $1s",
+    "description": "$1 is a number of seconds."
+  },
+  "checkingNow": {
+    "message": "Checking now"
+  },
+  "stopsAfterOne": {
+    "message": "stops after 1"
+  },
+  "watchingAgainIn": {
+    "message": "Watching again in $1",
+    "description": "$1 is a duration such as 2m 15s."
+  },
+  "noticeBlocked": {
+    "message": "Your browser only lets this run on X when you click the icon, so it stops at each reload."
+  },
+  "noticeAuth": {
+    "message": "Your X tab needs to be signed in before it can watch search."
+  },
+  "noticeLost": {
+    "message": "The X tab left the search page. Check you're signed in to X, then resume."
+  },
+  "noticeWaiting": {
+    "message": "X limits how often you can search."
+  },
+  "notAnswering": {
+    "message": "The extension isn't answering. Close this and open it again."
+  },
+  "accessDenied": {
+    "message": "Not allowed. You can also do it in the extension's permissions."
+  },
+  "accessAllowed": {
+    "message": "Access allowed."
+  },
+  "accessFirst": {
+    "message": "Allow X access first."
+  },
+  "saveFailed": {
+    "message": "Could not save settings."
+  },
+  "startFailed": {
+    "message": "Could not start."
+  },
+  "pauseFailed": {
+    "message": "Could not pause."
+  },
+  "openSearchFailed": {
+    "message": "Could not open X search."
+  },
+  "retryFailed": {
+    "message": "Could not retry."
+  },
+  "retrying": {
+    "message": "Checking again now."
+  },
+  "openFailed": {
+    "message": "Could not open the link."
+  },
+  "openedInBackground": {
+    "message": "Opened in background."
+  },
+  "linkCopied": {
+    "message": "Link copied."
+  },
+  "copyFailed": {
+    "message": "Could not copy the link."
+  },
+  "shortLinkError": {
+    "message": "Short links hide the real site, so they can't be watched."
+  },
+  "notLinkError": {
+    "message": "That isn't the start of a link. Try something like claude.ai/referral/ or example.com/invite/"
+  },
+  "suggestShorter": {
+    "message": "This seems to include a code, so it would only find that one link. Look for $1 instead?",
+    "description": "$1 is the shorter link to use."
+  },
+  "nowWatching": {
+    "message": "Now watching $1 links.",
+    "description": "$1 is the name of a preset, such as Claude Pass."
+  },
+  "nowWatchingNotify": {
+    "message": "Now watching $1 (notify only).",
+    "description": "$1 is the name of a preset."
+  },
+  "presetSaved": {
+    "message": "Set to $1. Paused.",
+    "description": "$1 is the name of a preset."
+  },
+  "presetSavedNotify": {
+    "message": "Set to $1 (notify only).",
+    "description": "$1 is the name of a preset."
+  },
+  "linkUpdated": {
+    "message": "Updated. Watching new link."
+  },
+  "linkUpdatedNotify": {
+    "message": "Updated (notify only)."
+  },
+  "linkSaved": {
+    "message": "Saved. Paused."
+  },
+  "linkSavedNotify": {
+    "message": "Saved (notify only)."
+  },
+  "invalidPrefix": {
+    "message": "Invalid link prefix."
+  },
+  "aliasNotList": {
+    "message": "Alias prefixes must be a list."
+  },
+  "aliasInvalid": {
+    "message": "Invalid alias prefix."
+  },
+  "aliasTooMany": {
+    "message": "Up to $1 alias prefixes are supported."
+  },
+  "linksFound_one": {
+    "message": "$1 link found"
+  },
+  "linksFound_other": {
+    "message": "$1 links found"
+  },
+  "noLinksYet": {
+    "message": "No links yet."
+  },
+  "noLinksSkipping": {
+    "message": "No links yet. Posts older than $1 are skipped.",
+    "description": "$1 is a duration such as 2 minutes."
+  },
+  "hours_one": {
+    "message": "$1 hour"
+  },
+  "hours_other": {
+    "message": "$1 hours"
+  },
+  "minutes_one": {
+    "message": "$1 minute"
+  },
+  "minutes_other": {
+    "message": "$1 minutes"
+  },
+  "seconds_one": {
+    "message": "$1 second"
+  },
+  "seconds_other": {
+    "message": "$1 seconds"
+  },
+  "openLabel": {
+    "message": "Open $1",
+    "description": "$1 is the code of the link."
+  },
+  "copyLabel": {
+    "message": "Copy $1",
+    "description": "$1 is the code of the link."
+  },
+  "seePostLabel": {
+    "message": "See post for $1",
+    "description": "$1 is the code of the link."
+  },
+  "unknownAuthor": {
+    "message": "Unknown author"
+  },
+  "unknownTime": {
+    "message": "Time unknown"
+  },
+  "unknownTimeHint": {
+    "message": "Not opened automatically, it could be an old post."
+  },
+  "unknownAge": {
+    "message": "unknown age"
+  },
+  "ageNow": {
+    "message": "just now"
+  },
+  "ageSeconds": {
+    "message": "$1s ago"
+  },
+  "ageMinutes": {
+    "message": "$1m ago"
+  },
+  "ageHours": {
+    "message": "$1h ago"
+  },
+  "ageDays": {
+    "message": "$1d ago"
+  },
+  "shortSeconds": {
+    "message": "$1s"
+  },
+  "shortMinutes": {
+    "message": "$1m"
+  },
+  "shortMinutesSeconds": {
+    "message": "$1m $2s"
+  },
+  "back": {
+    "message": "Back"
+  },
+  "behavior": {
+    "message": "Behavior"
+  },
+  "setBackground": {
+    "message": "Open links in background"
+  },
+  "setBackgroundHint": {
+    "message": "Keep your current tab focused"
+  },
+  "setPauseAfter": {
+    "message": "Pause after opening a link"
+  },
+  "setIgnoreQuoted": {
+    "message": "Ignore quoted posts"
+  },
+  "setInterval": {
+    "message": "Check every"
+  },
+  "setIntervalHint": {
+    "message": "20 to 120"
+  },
+  "secondsUnit": {
+    "message": "seconds"
+  },
+  "setMaxAge": {
+    "message": "Skip posts older than"
+  },
+  "setMaxAgeHint": {
+    "message": "0 for any age, up to 3600"
+  },
+  "alertsAndData": {
+    "message": "Alerts & data"
+  },
+  "soundAndNotification": {
+    "message": "Sound and notification"
+  },
+  "testAlert": {
+    "message": "Test alert"
+  },
+  "seenNone": {
+    "message": "No links seen yet"
+  },
+  "seenCount_one": {
+    "message": "$1 link already seen"
+  },
+  "seenCount_other": {
+    "message": "$1 links already seen"
+  },
+  "seenHint": {
+    "message": "A seen link never opens twice"
+  },
+  "forget": {
+    "message": "Forget"
+  },
+  "forgetLabel": {
+    "message": "Forget the links seen"
+  },
+  "intervalSaved": {
+    "message": "Checking every $1 seconds."
+  },
+  "saved": {
+    "message": "Saved."
+  },
+  "alertFailed": {
+    "message": "The alert failed. Check the browser's permissions."
+  },
+  "alertSent": {
+    "message": "Sent. Nothing on screen? Check Do Not Disturb and browser notifications."
+  },
+  "alertNoNotification": {
+    "message": "Sound played, but notifications are blocked."
+  },
+  "alertNoSound": {
+    "message": "Notification sent, but the sound could not play."
+  },
+  "seenCleared": {
+    "message": "Done. Links already seen can come up again."
+  },
+  "seenClearFailed": {
+    "message": "Could not clear seen links."
+  },
+  "listCleared": {
+    "message": "List cleared."
+  },
+  "listClearFailed": {
+    "message": "Could not clear the list."
+  },
+  "barStart": {
+    "message": "Start"
+  },
+  "barWatchThisTab": {
+    "message": "Watch this tab"
+  },
+  "barNotThisTab": {
+    "message": "Not watching this tab"
+  },
+  "barSwitchToLatest": {
+    "message": "Switch to Latest",
+    "description": "Latest is the name of X's own search tab: use X's word for it."
+  },
+  "barCheckNow": {
+    "message": "Check now"
+  },
+  "barMinimize": {
+    "message": "Minimize"
+  },
+  "barExpand": {
+    "message": "Expand"
+  },
+  "barLinks_one": {
+    "message": "$1 link"
+  },
+  "barLinks_other": {
+    "message": "$1 links"
+  },
+  "barChecksLeft_one": {
+    "message": "$1 check left",
+    "description": "Checks X still allows before its limit."
+  },
+  "barChecksLeft_other": {
+    "message": "$1 checks left",
+    "description": "Checks X still allows before its limit."
+  },
+  "notifTitle": {
+    "message": "New link"
+  },
+  "notifTitleFrom": {
+    "message": "New link from @$1",
+    "description": "$1 is an X handle."
+  },
+  "notifAgeUnknown": {
+    "message": "$1, age unknown",
+    "description": "$1 is the title of the notification."
+  },
+  "notifTestTitle": {
+    "message": "X Link Radar test"
+  },
+  "notifTestBody": {
+    "message": "Desktop notifications are working."
+  },
+  "notifOpenLink": {
+    "message": "Open link"
+  },
+  "notifViewPost": {
+    "message": "View post"
+  },
+  "toolbarTitle": {
+    "message": "X Link Radar: $1",
+    "description": "$1 is one of the toolbar messages below."
+  },
+  "toolbarPaused": {
+    "message": "paused"
+  },
+  "toolbarWatching": {
+    "message": "watching"
+  },
+  "toolbarNoAccess": {
+    "message": "X access needed"
+  },
+  "toolbarSignIn": {
+    "message": "sign in to X to continue"
+  },
+  "toolbarTabGone": {
+    "message": "not watching, the X tab is gone"
+  },
+  "toolbarWaiting": {
+    "message": "waiting for X's limit"
+  }
+}

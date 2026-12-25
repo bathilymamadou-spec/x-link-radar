@@ -101,6 +101,28 @@ function collectReferencedFiles(m) {
   return refs;
 }
 
+// Browsers refuse the whole extension if default_locale and _locales don't agree.
+function checkLocales(extDir, manifest, errors) {
+  const dir = path.join(extDir, "_locales"), fallback = manifest.default_locale;
+  const locales = fs.existsSync(dir) ? fs.readdirSync(dir).filter((name) => !name.startsWith(".")).sort(cmp) : [];
+  if (fallback === undefined && !locales.length) return;
+  if (typeof fallback !== "string" || !locales.includes(fallback)) {
+    errors.push(`extension: default_locale is ${JSON.stringify(fallback)}, missing _locales/${fallback}/messages.json`);
+    return;
+  }
+  const all = new Map(locales.map((name) => [name, readJson(path.join(dir, name, "messages.json"), `extension/_locales/${name}/messages.json`, errors) || {}]));
+  const expected = Object.keys(all.get(fallback));
+  for (const [name, messages] of all) {
+    for (const key of expected) if (!Object.hasOwn(messages, key)) errors.push(`extension/_locales/${name}: missing message "${key}"`);
+    for (const key of Object.keys(messages)) if (!expected.includes(key)) errors.push(`extension/_locales/${name}: unknown message "${key}"`);
+    const key = /^__MSG_(\w+)__$/.exec(manifest.description)?.[1];
+    if (!key) continue;
+    const text = messages[key]?.message;
+    if (typeof text !== "string" || !text.trim()) errors.push(`extension: no description in ${name}`);
+    else if (text.length > 132) errors.push(`extension: description exceeds 132 chars (${text.length}) in ${name}`);
+  }
+}
+
 function runPreflight(rootDir) {
   const errors = [];
   const check = (ok, msg) => !ok && errors.push(msg);
@@ -130,6 +152,8 @@ function runPreflight(rootDir) {
     check(typeof m.description === "string" && m.description.trim().length > 0, `${label}: description must be a non-empty string`);
     if (typeof m.description === "string") check(m.description.length <= 132, `${label}: description exceeds 132 chars (${m.description.length})`);
   }
+
+  checkLocales(extDir, chrome, errors);
 
   // Target-specific invariants.
   const gecko = firefox.browser_specific_settings?.gecko;
@@ -170,7 +194,7 @@ function runPreflight(rootDir) {
     const cVal = normPerms(chrome[field]), fVal = normPerms(firefox[field]);
     check(stableJson(cVal) === stableJson(fVal), `Manifest parity mismatch in ${field}: ${stableJson(cVal)} vs ${stableJson(fVal)}`);
   }
-  for (const field of ["content_security_policy", "action", "content_scripts", "icons", "name", "description", "homepage_url"]) {
+  for (const field of ["content_security_policy", "action", "content_scripts", "icons", "name", "description", "default_locale", "homepage_url"]) {
     check(stableJson(chrome[field]) === stableJson(firefox[field]), `Manifest parity mismatch in ${field}`);
   }
   return { errors, chromeFiles, firefoxFiles };

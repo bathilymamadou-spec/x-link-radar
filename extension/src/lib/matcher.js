@@ -5,6 +5,10 @@
 })(typeof globalThis !== "undefined" ? globalThis : this, function () {
   "use strict";
 
+  // Every text people see lives in _locales/<language>/messages.json.
+  const t = (key, ...values) => chrome.i18n.getMessage(key, values.map(String));
+  const tCount = (key, n) => t(`${key}_${n === 1 ? "one" : "other"}`, n);
+
   const LUMA_RESERVED_TOKENS = new Set([
     "discover", "create", "signin", "pricing", "about", "help", "home", "events",
     "calendar", "explore", "user", "ios", "android", "blog", "terms", "privacy",
@@ -15,24 +19,18 @@
   const PRESETS = Object.freeze([
     Object.freeze({
       id: "claude",
-      label: "Claude Pass",
       prefix: "claude.ai/referral/",
-      subtitle: "7-day Pro trials",
       defaults: Object.freeze({ autoOpen: true, maxAgeSec: 120 }),
     }),
     Object.freeze({
       id: "testflight",
-      label: "TestFlight",
       prefix: "testflight.apple.com/join/",
-      subtitle: "iOS & macOS betas",
       defaults: Object.freeze({ autoOpen: true, maxAgeSec: 600 }),
     }),
     Object.freeze({
       id: "luma",
-      label: "Luma Events",
       prefix: "lu.ma/",
       aliases: Object.freeze(["luma.com/"]),
-      subtitle: "Events & demos",
       minTokenLen: 3,
       reservedTokens: LUMA_RESERVED_TOKENS,
       defaults: Object.freeze({ autoOpen: false, maxAgeSec: 3600 }),
@@ -339,11 +337,11 @@
   function parseFilter(raw) {
     const fail = (error) => ({ ok: false, value: "", error, ast: null });
     if (raw === undefined || raw === null || raw === "") return { ok: true, value: "", error: "", ast: null };
-    if (typeof raw !== "string") return fail("Filter must be text.");
-    if (CONTROL_OR_INVISIBLE_RE.test(raw)) return fail("Filter contains unsupported control or invisible characters.");
+    if (typeof raw !== "string") return fail(t("filterNotText"));
+    if (CONTROL_OR_INVISIBLE_RE.test(raw)) return fail(t("filterBadChars"));
     const collapsed = raw.replace(/\s+/g, " ").trim();
     if (!collapsed) return { ok: true, value: "", error: "", ast: null };
-    if (collapsed.length > MAX_FILTER_LEN) return fail(`Filter must be ${MAX_FILTER_LEN} characters or fewer.`);
+    if (collapsed.length > MAX_FILTER_LEN) return fail(t("filterTooLong", MAX_FILTER_LEN));
 
     const items = [];
     let termCount = 0;
@@ -358,52 +356,52 @@
         const start = negated ? i + 2 : i + 1;
         let end = start;
         while (end < collapsed.length && collapsed[end] !== '"') end++;
-        if (end >= collapsed.length) return fail("Unbalanced quotation mark in filter.");
+        if (end >= collapsed.length) return fail(t("filterOpenQuote"));
         const inner = collapsed.slice(start, end).trim();
-        if (!inner) return fail("Empty quoted phrase in filter.");
-        if (!bump()) return fail(`Filter must have ${MAX_FILTER_TOKENS} terms or fewer.`);
+        if (!inner) return fail(t("filterEmptyQuote"));
+        if (!bump()) return fail(t("filterTooManyTerms", MAX_FILTER_TOKENS));
         items.push({ kind: "phrase", negated, value: inner, raw: `${negated ? "-" : ""}"${inner}"` });
         i = end + 1;
         continue;
       }
       let end = i;
       while (end < collapsed.length && !/[ ()",]/.test(collapsed[end])) end++;
-      if (end < collapsed.length && collapsed[end] === '"') return fail("Unexpected quotation mark in filter.");
+      if (end < collapsed.length && collapsed[end] === '"') return fail(t("filterStrayQuote"));
       const word = collapsed.slice(i, end);
       i = end;
       if (word === "OR") { items.push({ kind: "OR", raw: "OR" }); continue; }
-      if (!bump()) return fail(`Filter must have ${MAX_FILTER_TOKENS} terms or fewer.`);
-      if (word === "-") return fail("Incomplete exclusion '-' in filter.");
+      if (!bump()) return fail(t("filterTooManyTerms", MAX_FILTER_TOKENS));
+      if (word === "-") return fail(t("filterLoneMinus"));
 
       const negated = word.startsWith("-") && word.length > 1;
       const body = negated ? word.slice(1) : word;
       const opMatch = body.match(/^([A-Za-z_][A-Za-z0-9_]*):(.*)$/);
       if (opMatch) {
         const op = opMatch[1].toLowerCase(), arg = opMatch[2];
-        if (BLOCKED_FILTER_OPERATORS.has(op)) return fail(`Operator '${op}:' is not allowed in filter.`);
+        if (BLOCKED_FILTER_OPERATORS.has(op)) return fail(t("filterBlockedOperator", op));
         if (op === "from") {
           const h = arg.replace(/^@/, "");
-          if (!HANDLE_RE.test(h)) return fail("Invalid handle for 'from:'.");
+          if (!HANDLE_RE.test(h)) return fail(t("filterBadHandle"));
           const lower = h.toLowerCase();
           items.push({ kind: "op", op: "from", negated, value: lower, raw: `${negated ? "-" : ""}from:${lower}` });
         } else if (op === "lang") {
-          if (!LANG_RE.test(arg)) return fail("Invalid language code for 'lang:'.");
+          if (!LANG_RE.test(arg)) return fail(t("filterBadLang"));
           const lower = arg.toLowerCase();
           items.push({ kind: "op", op: "lang", negated, value: lower, raw: `${negated ? "-" : ""}lang:${lower}` });
         } else {
-          return fail(`Unsupported operator '${op}:'.`);
+          return fail(t("filterUnknownOperator", op));
         }
         continue;
       }
       if (body.startsWith("@")) {
         const h = body.slice(1);
-        if (!HANDLE_RE.test(h)) return fail(`Invalid mention '${body}'.`);
+        if (!HANDLE_RE.test(h)) return fail(t("filterBadMention", body));
         const lower = `@${h.toLowerCase()}`;
         items.push({ kind: "term", negated, value: lower, raw: `${negated ? "-" : ""}${lower}` });
         continue;
       }
       if ((body.startsWith("#") || body.startsWith("$")) && body.length === 1) {
-        return fail(`Incomplete '${body}' token in filter.`);
+        return fail(t("filterIncompleteTag", body));
       }
       items.push({ kind: "term", negated, value: body, raw: `${negated ? "-" : ""}${body}` });
     }
@@ -417,26 +415,26 @@
       if (!it || it.kind === ")" || it.kind === "OR" || it.kind === ",") return null;
       pos++;
       if (it.kind !== "(") return { ok: true, item: it };
-      if (inParens) return { ok: false, error: "Nested parentheses are not supported in filter." };
+      if (inParens) return { ok: false, error: t("filterNestedParens") };
       const sub = parseOrExpr(true);
       return sub.ok ? { ok: true, item: { kind: "group", node: sub.node } } : sub;
     };
     const parseOrExpr = (isNested) => {
       const branches = [];
       let current = [], lastSep = "";
-      const danglingErr = () => (lastSep === "," ? "Dangling comma in filter." : "Dangling 'OR' in filter.");
+      const danglingErr = () => t(lastSep === "," ? "filterDanglingComma" : "filterDanglingOr");
       while (pos < items.length) {
         const it = items[pos];
         if (it.kind === ")") {
-          if (!isNested) return { ok: false, error: "Unbalanced ')' in filter." };
+          if (!isNested) return { ok: false, error: t("filterCloseParen") };
           pos++;
-          if (!current.length) return { ok: false, error: lastSep ? danglingErr() : "Empty parentheses in filter." };
+          if (!current.length) return { ok: false, error: lastSep ? danglingErr() : t("filterEmptyParens") };
           branches.push(current);
           return { ok: true, node: branches.length === 1 ? unwrap(current) : { type: "or", branches } };
         }
         if (it.kind === "OR" || it.kind === ",") {
           if (!current.length) {
-            return { ok: false, error: it.kind === "," ? "Misplaced comma in filter." : "Misplaced 'OR' in filter." };
+            return { ok: false, error: t(it.kind === "," ? "filterMisplacedComma" : "filterMisplacedOr") };
           }
           lastSep = it.kind;
           branches.push(current);
@@ -445,11 +443,11 @@
           continue;
         }
         const part = parseAtom(isNested);
-        if (!part) return { ok: false, error: "Misplaced separator in filter." };
+        if (!part) return { ok: false, error: t("filterMisplacedSeparator") };
         if (!part.ok) return part;
         current.push(part.item);
       }
-      if (isNested) return { ok: false, error: "Unbalanced '(' in filter." };
+      if (isNested) return { ok: false, error: t("filterOpenParen") };
       if (!current.length) return { ok: false, error: danglingErr() };
       branches.push(current);
       return { ok: true, node: branches.length === 1 ? unwrap(current) : { type: "or", branches } };
@@ -739,21 +737,21 @@
   }
 
   function formatAge(publishedAtMs, nowMs = Date.now()) {
-    if (!Number.isFinite(publishedAtMs)) return "unknown age";
+    if (!Number.isFinite(publishedAtMs)) return t("unknownAge");
     const s = Math.max(0, Math.floor((nowMs - publishedAtMs) / 1000));
-    if (s < 5) return "just now";
-    if (s < 60) return `${s}s ago`;
+    if (s < 5) return t("ageNow");
+    if (s < 60) return t("ageSeconds", s);
     const m = Math.floor(s / 60);
-    if (m < 60) return `${m}m ago`;
+    if (m < 60) return t("ageMinutes", m);
     const h = Math.floor(m / 60);
-    return h < 24 ? `${h}h ago` : `${Math.floor(h / 24)}d ago`;
+    return h < 24 ? t("ageHours", h) : t("ageDays", Math.floor(h / 24));
   }
 
   function formatCountdownShort(totalSec) {
     const sec = Math.max(0, Math.ceil(Number(totalSec) || 0));
-    if (sec < 60) return `${sec}s`;
-    const rem = sec % 60;
-    return rem === 0 ? `${Math.floor(sec / 60)}m` : `${Math.floor(sec / 60)}m ${rem}s`;
+    if (sec < 60) return t("shortSeconds", sec);
+    const min = Math.floor(sec / 60), rem = sec % 60;
+    return rem === 0 ? t("shortMinutes", min) : t("shortMinutesSeconds", min, rem);
   }
 
   const matchesShowNewPostsLabel = (label) => typeof label === "string" && Boolean(label.trim()) && label.trim().length <= 80 && SHOW_NEW_POSTS_RES.some((r) => r.test(label.trim()));
@@ -799,7 +797,7 @@
   }
 
   return {
-    PRESETS, DEFAULT_TARGET_PREFIX, MIN_INTERVAL_SEC, DEFAULT_SETTINGS, CONTROL_OR_INVISIBLE_RE,
+    t, tCount, PRESETS, DEFAULT_TARGET_PREFIX, MIN_INTERVAL_SEC, DEFAULT_SETTINGS, CONTROL_OR_INVISIBLE_RE,
     normalizeTargetPrefix, isShortLink, withoutCode, parseTargetPrefix, parseTargetSpec,
     getPresetByPrefix, normalizeAliases, textMentionsTargetHost, validateQueryFilter,
     normalizeQueryFilter, buildSearchUrl, isTargetSearchUrl, isOwnSearchUrl, isLatestSearchUrl,

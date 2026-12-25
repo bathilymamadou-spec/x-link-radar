@@ -18,108 +18,108 @@
             <g class="awake"><circle cx="14" cy="9.3" r="4.9" /><ellipse class="ink" cx="14" cy="9.3" rx="1.5" ry="3.9" /></g>
           </svg>
           <h1>X Link Radar</h1>
-          <button id="openSearchBtn" class="quiet" type="button">Open X tab</button>
-          <button id="openSettingsBtn" class="quiet icon" type="button" aria-label="Settings" title="Settings"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.5h6.5M12.5 4.5H14M2 11.5h1.5M7.5 11.5H14" /><circle cx="10.5" cy="4.5" r="2" /><circle cx="5.5" cy="11.5" r="2" /></svg></button>
+          <button id="openSearchBtn" class="quiet" type="button" data-i18n="openXTab">Open X tab</button>
+          <button id="openSettingsBtn" class="quiet icon" type="button" aria-label="Settings" data-i18n-aria-label="settings" title="Settings" data-i18n-title="settings"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.5h6.5M12.5 4.5H14M2 11.5h1.5M7.5 11.5H14" /><circle cx="10.5" cy="4.5" r="2" /><circle cx="5.5" cy="11.5" r="2" /></svg></button>
         </header>
 
         <section class="status">
           <div class="status-copy">
-            <h2 id="statusText" aria-live="polite">Paused</h2>
+            <h2 id="statusText" aria-live="polite" data-i18n="paused">Paused</h2>
             <p id="statusDetail" hidden></p>
           </div>
-          <button id="toggleBtn" class="btn" type="button">Start watching</button>
+          <button id="toggleBtn" class="btn" type="button" data-i18n="startWatching">Start watching</button>
         </section>
 
         <div id="notice" class="notice" hidden>
           <p id="noticeText" aria-live="polite"></p>
-          <button id="stopBtn" class="quiet" type="button">Pause</button>
-          <button id="resumeXBtn" class="quiet strong" type="button" hidden>Open X tab</button>
-          <button id="retryNowBtn" class="quiet strong" type="button">Retry now</button>
-          <button id="allowBtn" class="quiet strong" type="button">Allow access</button>
+          <button id="stopBtn" class="quiet" type="button" data-i18n="pause">Pause</button>
+          <button id="resumeXBtn" class="quiet strong" type="button" hidden data-i18n="openXTab">Open X tab</button>
+          <button id="retryNowBtn" class="quiet strong" type="button" data-i18n="retryNow">Retry now</button>
+          <button id="allowBtn" class="quiet strong" type="button" data-i18n="allowAccess">Allow access</button>
         </div>
 
-        <fieldset id="picker" class="picker" hidden><legend class="sr-only">Link to look for</legend></fieldset>
+        <fieldset id="picker" class="picker" hidden><legend class="sr-only" data-i18n="linkToLookFor">Link to look for</legend></fieldset>
 
         <div id="address" class="address">
-          <label class="sr-only" for="targetPrefix">Start of the link to look for</label>
+          <label class="sr-only" for="targetPrefix" data-i18n="linkStart">Start of the link to look for</label>
           <span class="grow"><input id="targetPrefix" type="text" placeholder="example.com/invite/" spellcheck="false" autocomplete="off" autocapitalize="off" aria-describedby="prefixHint prefixError" /></span>
           <span id="gap" class="gap" aria-hidden="true"><span id="gapFill" class="fill"></span></span>
-          <button id="presetBtn" class="quiet icon" type="button" aria-label="Choose a link" title="Choose a link" aria-haspopup="menu" aria-expanded="false" aria-controls="presetMenu"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 6.5 8 10l3.5-3.5" /></svg></button>
-          <div id="presetMenu" class="menu" role="menu" aria-label="Links to look for" hidden></div>
+          <button id="presetBtn" class="quiet icon" type="button" aria-label="Choose a link" data-i18n-aria-label="chooseLink" title="Choose a link" data-i18n-title="chooseLink" aria-haspopup="menu" aria-expanded="false" aria-controls="presetMenu"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 6.5 8 10l3.5-3.5" /></svg></button>
+          <div id="presetMenu" class="menu" role="menu" aria-label="Links to look for" data-i18n-aria-label="linksToLookFor" hidden></div>
         </div>
 
-        <p id="prefixHint" class="hint-text" hidden>Paste the start of the link, without the code at the end.</p>
+        <p id="prefixHint" class="hint-text" hidden data-i18n="pasteHint">Paste the start of the link, without the code at the end.</p>
         <div id="suggestion" class="suggestion" role="alert" hidden>
           <p id="suggestionText"></p>
-          <button id="useSuggestionBtn" class="btn" type="button">Yes</button>
-          <button id="keepTypedBtn" class="quiet" type="button">No, keep it</button>
+          <button id="useSuggestionBtn" class="btn" type="button" data-i18n="yes">Yes</button>
+          <button id="keepTypedBtn" class="quiet" type="button" data-i18n="noKeepIt">No, keep it</button>
         </div>
         <p id="prefixError" class="error" role="alert"></p>
 
         <div id="filterBar" class="filter-bar">
-          <button id="addFilterBtn" class="quiet filter-add" type="button">Add filter</button>
+          <button id="addFilterBtn" class="quiet filter-add" type="button" data-i18n="addFilter">Add filter</button>
           <div id="filterChip" class="filter-chip" hidden>
             <span id="filterChipText" class="filter-chip-text" dir="auto"></span>
-            <button id="editFilterBtn" class="quiet" type="button">Edit</button>
-            <button id="clearFilterBtn" class="quiet icon" type="button" aria-label="Clear filter" title="Clear filter"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" /></svg></button>
+            <button id="editFilterBtn" class="quiet" type="button" data-i18n="edit">Edit</button>
+            <button id="clearFilterBtn" class="quiet icon" type="button" aria-label="Clear filter" data-i18n-aria-label="clearFilter" title="Clear filter" data-i18n-title="clearFilter"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" /></svg></button>
           </div>
           <div id="filterEditor" class="filter-editor" hidden>
             <div class="filter-editor-row">
-              <label class="sr-only" for="filterInput">Filter posts</label>
-              <input id="filterInput" type="text" maxlength="200" placeholder="e.g. San Francisco, New York" spellcheck="false" autocomplete="off" autocapitalize="off" aria-describedby="filterHint filterError" />
-              <button id="applyFilterBtn" class="btn filter-apply" type="button">Apply</button>
-              <button id="cancelFilterBtn" class="quiet icon filter-cancel" type="button" aria-label="Cancel filter edit" title="Cancel"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" /></svg></button>
+              <label class="sr-only" for="filterInput" data-i18n="filterPosts">Filter posts</label>
+              <input id="filterInput" type="text" maxlength="200" placeholder="e.g. San Francisco, New York" data-i18n-placeholder="filterPlaceholder" spellcheck="false" autocomplete="off" autocapitalize="off" aria-describedby="filterHint filterError" />
+              <button id="applyFilterBtn" class="btn filter-apply" type="button" data-i18n="apply">Apply</button>
+              <button id="cancelFilterBtn" class="quiet icon filter-cancel" type="button" aria-label="Cancel filter edit" data-i18n-aria-label="cancelFilterEdit" title="Cancel" data-i18n-title="cancel"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" /></svg></button>
             </div>
-            <p id="filterHint" class="filter-hint">Commas = OR · ignores accents · -word · from:@handle · lang:xx</p>
+            <p id="filterHint" class="filter-hint" data-i18n="filterHint">Commas = OR · ignores accents · -word · from:@handle · lang:xx</p>
             <p id="filterError" class="error" role="alert"></p>
           </div>
         </div>
 
         <div id="firstStart" class="first-start" hidden>
-          <button id="startBtn" class="btn go" type="button">Start watching</button>
-          <p>Opens an X search tab and checks it in the background. Keep it open.</p>
+          <button id="startBtn" class="btn go" type="button" data-i18n="startWatching">Start watching</button>
+          <p data-i18n="firstStartHint">Opens an X search tab and checks it in the background. Keep it open.</p>
         </div>
 
         <section id="found" class="found" aria-labelledby="foundTitle" hidden>
-          <div class="found-head"><h3 id="foundTitle"></h3><button id="clearHistoryBtn" class="quiet" type="button">Clear</button></div>
+          <div class="found-head"><h3 id="foundTitle"></h3><button id="clearHistoryBtn" class="quiet" type="button" data-i18n="clear">Clear</button></div>
           <ul id="historyList"></ul>
         </section>
         <p id="empty" class="empty" hidden></p>
 
         <div class="alerts" role="group" aria-labelledby="alertsTitle">
-          <span id="alertsTitle">When found</span>
-          <label title="Open the link in a new tab"><input id="autoOpen" type="checkbox" />Open it</label>
-          <label><input id="soundEnabled" type="checkbox" />Sound</label>
-          <label title="Show a desktop notification"><input id="notificationsEnabled" type="checkbox" />Notify</label>
+          <span id="alertsTitle" data-i18n="whenFound">When found</span>
+          <label title="Open the link in a new tab" data-i18n-title="openInTab" data-i18n="openIt"><input id="autoOpen" type="checkbox" />Open it</label>
+          <label data-i18n="sound"><input id="soundEnabled" type="checkbox" />Sound</label>
+          <label title="Show a desktop notification" data-i18n-title="notifyHint" data-i18n="notify"><input id="notificationsEnabled" type="checkbox" />Notify</label>
         </div>
       </div>
 
       <div id="settingsView" hidden>
         <header class="top back">
-          <button id="closeSettingsBtn" class="quiet icon" type="button" aria-label="Back" title="Back"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8H3.5M7.5 4l-4 4 4 4" /></svg></button>
-          <h2>Settings</h2>
+          <button id="closeSettingsBtn" class="quiet icon" type="button" aria-label="Back" data-i18n-aria-label="back" title="Back" data-i18n-title="back"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8H3.5M7.5 4l-4 4 4 4" /></svg></button>
+          <h2 data-i18n="settings">Settings</h2>
         </header>
         <div class="settings">
-          <h3 class="settings-heading">Behavior</h3>
-          <label class="setting"><span>Open links in background<small>Keep your current tab focused</small></span><input id="openInBackground" type="checkbox" /></label>
-          <label class="setting"><span>Pause after opening a link</span><input id="pauseAfterAutoOpen" type="checkbox" /></label>
-          <label class="setting"><span>Ignore quoted posts</span><input id="ignoreQuoted" type="checkbox" /></label>
+          <h3 class="settings-heading" data-i18n="behavior">Behavior</h3>
+          <label class="setting"><span data-i18n="setBackground">Open links in background<small data-i18n="setBackgroundHint">Keep your current tab focused</small></span><input id="openInBackground" type="checkbox" /></label>
+          <label class="setting"><span data-i18n="setPauseAfter">Pause after opening a link</span><input id="pauseAfterAutoOpen" type="checkbox" /></label>
+          <label class="setting"><span data-i18n="setIgnoreQuoted">Ignore quoted posts</span><input id="ignoreQuoted" type="checkbox" /></label>
           <div class="setting">
-            <label for="intervalSec">Check every<small id="intervalHint">20 to 120</small></label>
+            <label for="intervalSec" data-i18n="setInterval">Check every<small id="intervalHint" data-i18n="setIntervalHint">20 to 120</small></label>
             <input id="intervalSec" type="number" min="20" max="120" step="1" aria-describedby="intervalUnit intervalHint" />
-            <span id="intervalUnit" class="unit">seconds</span>
+            <span id="intervalUnit" class="unit" data-i18n="secondsUnit">seconds</span>
           </div>
           <div class="setting">
-            <label for="maxAgeSec">Skip posts older than<small id="maxAgeHint">0 for any age, up to 3600</small></label>
+            <label for="maxAgeSec" data-i18n="setMaxAge">Skip posts older than<small id="maxAgeHint" data-i18n="setMaxAgeHint">0 for any age, up to 3600</small></label>
             <input id="maxAgeSec" type="number" min="0" max="3600" step="10" aria-describedby="maxAgeUnit maxAgeHint" />
-            <span id="maxAgeUnit" class="unit">seconds</span>
+            <span id="maxAgeUnit" class="unit" data-i18n="secondsUnit">seconds</span>
           </div>
 
-          <h3 class="settings-heading">Alerts &amp; data</h3>
-          <div class="setting"><span>Sound and notification</span><button id="testAlertBtn" class="btn" type="button">Test alert</button></div>
+          <h3 class="settings-heading" data-i18n="alertsAndData">Alerts &amp; data</h3>
+          <div class="setting"><span data-i18n="soundAndNotification">Sound and notification</span><button id="testAlertBtn" class="btn" type="button" data-i18n="testAlert">Test alert</button></div>
           <div class="setting">
-            <span><span id="seenText">No links seen yet</span><small>A seen link never opens twice</small></span>
-            <button id="clearSeenBtn" class="btn" type="button" aria-label="Forget the links seen">Forget</button>
+            <span><span id="seenText" data-i18n="seenNone">No links seen yet</span><small data-i18n="seenHint">A seen link never opens twice</small></span>
+            <button id="clearSeenBtn" class="btn" type="button" aria-label="Forget the links seen" data-i18n-aria-label="forgetLabel" data-i18n="forget">Forget</button>
           </div>
         </div>
       </div>
@@ -138,10 +138,10 @@
             <a class="code" target="_blank" rel="noopener noreferrer"></a>
             <p class="meta"><span class="site" hidden></span><span class="author"></span><span class="age"></span></p>
           </div>
-          <span class="done">Opened</span>
-          <a class="open" target="_blank" rel="noopener noreferrer">Open</a>
-          <button class="quiet icon copy" type="button" title="Copy link"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5" /><path d="M10.5 5.5V4A1.5 1.5 0 0 0 9 2.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5" /></svg></button>
-          <a class="quiet post" target="_blank" rel="noopener noreferrer">See post</a>
+          <span class="done" data-i18n="opened">Opened</span>
+          <a class="open" target="_blank" rel="noopener noreferrer" data-i18n="open">Open</a>
+          <button class="quiet icon copy" type="button" title="Copy link" data-i18n-title="copyLink"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5" /><path d="M10.5 5.5V4A1.5 1.5 0 0 0 9 2.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5" /></svg></button>
+          <a class="quiet post" target="_blank" rel="noopener noreferrer" data-i18n="seePost">See post</a>
         </div>
         <p class="snippet" dir="auto" hidden></p>
       </li>
