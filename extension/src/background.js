@@ -747,10 +747,80 @@ function pruneSeenMapPreserveOpened(seenMap, maxEntries = 1000) {
   return out;
 }
 
+// from:/-from: are X-only (matching sources.js and popup.js); drop them while keeping quoted phrases and keywords/excludes intact.
+function stripFromClausesForBluesky(queryFilter) {
+  if (typeof queryFilter !== "string" || !queryFilter.trim()) return "";
+  const tokens = [];
+  let i = 0;
+  const len = queryFilter.length;
+  while (i < len) {
+    while (i < len && /\s/.test(queryFilter[i])) i++;
+    if (i >= len) break;
+    const negQuote = queryFilter[i] === "-" && queryFilter[i + 1] === '"';
+    if (queryFilter[i] === '"' || negQuote) {
+      const start = negQuote ? i + 1 : i;
+      const close = queryFilter.indexOf('"', start + 1);
+      if (close === -1) break;
+      tokens.push({ value: queryFilter.slice(i, close + 1), quoted: true });
+      i = close + 1;
+      continue;
+    }
+    if (queryFilter[i] === "(" || queryFilter[i] === ")") {
+      tokens.push({ value: queryFilter[i], quoted: false });
+      i++;
+      continue;
+    }
+    const start = i;
+    while (i < len && !/[\s()"]/.test(queryFilter[i])) i++;
+    const word = queryFilter.slice(start, i);
+    if (!/^-?from:/i.test(word)) {
+      tokens.push({ value: word, quoted: false });
+    }
+  }
+
+  const out = [];
+  for (const tok of tokens) {
+    if (!tok.quoted && tok.value === "OR") {
+      if (out.length === 0) continue;
+      const prev = out[out.length - 1];
+      if (!prev.quoted && (prev.value === "(" || prev.value === "OR")) continue;
+      out.push(tok);
+      continue;
+    }
+    if (!tok.quoted && tok.value === ")") {
+      while (out.length > 0 && !out[out.length - 1].quoted && out[out.length - 1].value === "OR") {
+        out.pop();
+      }
+      if (out.length > 0 && !out[out.length - 1].quoted && out[out.length - 1].value === "(") {
+        out.pop();
+        continue;
+      }
+    }
+    out.push(tok);
+  }
+  while (out.length > 0 && !out[out.length - 1].quoted && out[out.length - 1].value === "OR") {
+    out.pop();
+  }
+
+  let result = "";
+  for (let idx = 0; idx < out.length; idx++) {
+    const tok = out[idx];
+    const prev = idx > 0 ? out[idx - 1] : null;
+    if (!result) result = tok.value;
+    else if ((!tok.quoted && tok.value === ")") || (prev && !prev.quoted && prev.value === "(")) {
+      result += tok.value;
+    } else {
+      result += ` ${tok.value}`;
+    }
+  }
+  return result.trim();
+}
+
 function passesCandidateTextFilter(source, queryFilter, meta, snippet) {
   if (!queryFilter) return true;
   if (source === "bluesky") {
-    return Lib.matchesTextFilter(meta, queryFilter);
+    const bskyFilter = stripFromClausesForBluesky(queryFilter);
+    return bskyFilter ? Lib.matchesTextFilter(meta, bskyFilter) : true;
   }
   // X content script already ran the full filter on tweet text; re-check from:/-from: and excludes.
   const parsed = Lib.parseTextFilter(queryFilter);

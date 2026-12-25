@@ -1758,4 +1758,58 @@ describe("v1.2 Bluesky polling, notifications race, and seenCodes eviction", () 
     const chCheck = createHarness();
     assert.equal(chCheck.hasNotifBtnListener(), true);
   });
+
+  it("ignores X-only from:/-from: clauses on Bluesky while still enforcing keywords and excludes", async () => {
+    const h = createHarness(
+      {
+        settings: {
+          enabled: true,
+          targetPrefix: "claude.ai/referral/",
+          queryFilter: "(from:@alice OR invite) -spam -from:@bob",
+          autoOpen: false,
+          sources: { x: false, bluesky: true },
+        },
+      },
+      {},
+      [],
+      {
+        grantedOrigins: [BSKY_ORIGIN],
+        fetchImpl: async () =>
+          makeMockResponse(
+            {
+              posts: [
+                makeBlueskyPost({
+                  handle: "bob.bsky.social",
+                  rkey: "3kkeep",
+                  text: "Fresh invite here",
+                  url: "https://claude.ai/referral/KeepBsky1",
+                }),
+                makeBlueskyPost({
+                  handle: "carol.bsky.social",
+                  rkey: "3kdrop1",
+                  text: "Fresh invite spam",
+                  url: "https://claude.ai/referral/DropSpam1",
+                }),
+                makeBlueskyPost({
+                  handle: "dave.bsky.social",
+                  rkey: "3kdrop2",
+                  text: "No keyword here",
+                  url: "https://claude.ai/referral/DropMiss1",
+                }),
+              ],
+            },
+            { headers: { "Content-Type": "application/json" } }
+          ),
+      }
+    );
+
+    await h.triggerAlarm();
+    assert.deepEqual(
+      h.localStore.history.map((item) => item.token),
+      ["KeepBsky1"]
+    );
+    assert.equal(h.context.stripFromClausesForBluesky("from:alice OR (from:bob) OR beta"), "beta");
+    assert.equal(h.context.stripFromClausesForBluesky('"from:alice" invite'), '"from:alice" invite');
+    assert.equal(h.context.stripFromClausesForBluesky("((from:alice))"), "");
+  });
 });
