@@ -1,8 +1,8 @@
 # X Link Radar privacy policy
 
-_Effective December 25, 2026, for version 1.3.0_
+_Effective December 25, 2026, for version 1.3.1_
 
-X Link Radar has no server and collects nothing about you. It has no analytics, crash reports or ads. What it saves stays in your browser. The only sites involved are X, where it searches, and the sites of the links you open.
+X Link Radar has no server and collects nothing about you. It has no analytics, crash reports or ads. What it saves stays in your browser. The only sites involved are X, where it searches, the sites of the links you open and, on Firefox, GitHub for updates.
 
 ## What it saves on your computer
 
@@ -19,6 +19,8 @@ Uninstalling the extension deletes everything it saved.
 **X** gets the search, which contains the link you're looking for and your filter, just as if you'd typed it yourself. The extension reloads that search regularly in a tab where you're signed in.
 
 **The sites you open** see a normal visit from your browser. When **Open it** is ticked, the extension can open a link without you clicking it. Untick it if you'd rather choose yourself.
+
+**GitHub** gets a request from Firefox now and then, to check for a new version of the extension. You can turn automatic updates off in `about:addons`. The Chrome version doesn't check for updates.
 
 ## What it can access
 

@@ -279,7 +279,7 @@ test("fails on target-specific manifest invariants and invalid JSON", (t) => {
   assert.match(r2.stderr, /Invalid JSON in extension\/manifest\.json/);
 });
 
-test("real repo package.json and manifests pass preflight with v1.3.0 X-only parity and strict CSP", () => {
+test("real repo package.json and manifests pass preflight with v1.3.1 X-only parity and strict CSP", () => {
   const pack = require(PACK_SCRIPT);
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "package.json"), "utf8"));
   const chrome = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "extension/manifest.json"), "utf8"));
@@ -287,9 +287,9 @@ test("real repo package.json and manifests pass preflight with v1.3.0 X-only par
 
   const res = pack.runPreflight(REPO_ROOT);
   assert.deepEqual(res.errors, []);
-  assert.equal(pkg.version, "1.3.0");
-  assert.equal(chrome.version, "1.3.0");
-  assert.equal(firefox.version, "1.3.0");
+  assert.equal(pkg.version, "1.3.1");
+  assert.equal(chrome.version, "1.3.1");
+  assert.equal(firefox.version, "1.3.1");
   assert.equal(chrome.description, "__MSG_extDescription__");
   assert.equal(chrome.default_locale, "en");
   for (const files of [res.chromeFiles, res.firefoxFiles]) {
@@ -307,6 +307,7 @@ test("real repo package.json and manifests pass preflight with v1.3.0 X-only par
   assert.deepEqual(firefox.browser_specific_settings.gecko, {
     id: "x-link-radar@bathilymamadou-spec",
     strict_min_version: "140.0",
+    update_url: "https://github.com/bathilymamadou-spec/x-link-radar/releases/latest/download/firefox-updates.json",
     data_collection_permissions: { required: ["none"] },
   });
   assert.ok(pack.buildZipBuffer(res.chromeFiles).entries > 0);

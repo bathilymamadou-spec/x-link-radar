@@ -22,15 +22,15 @@ It isn't in the browser stores yet, so you have to add it by hand. That takes ab
 
 ### Firefox and Zen (140+)
 
-1. **[Download x-link-radar-firefox.zip](https://github.com/bathilymamadou-spec/x-link-radar/releases/latest/download/x-link-radar-firefox.zip)**. Don't unzip it.
-2. Open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on** and pick the ZIP.
+1. Click **[Install X Link Radar](https://github.com/bathilymamadou-spec/x-link-radar/releases/latest/download/x-link-radar-firefox.xpi)** from Firefox or Zen.
+2. Let GitHub install the add-on when the browser asks, then click **Add**.
 3. If the popup asks for access to X, click **Allow access**.
 
-Firefox removes it when you close the browser, so you'll need to load it again next time.
+Mozilla signs the file, so it stays installed when you close the browser. If you loaded an older version from `about:debugging`, remove that one first.
 
 ### Updating
 
-It doesn't update by itself, so download the ZIP again when there's a new version. On Chrome, replace the files in the same folder and click the reload arrow on the extension's card. On Firefox, load the new ZIP.
+Firefox and Zen update it by themselves. Chrome, Brave and Edge don't, so download the ZIP again when there's a new version, replace the files in the same folder and click the reload arrow on the extension's card.
 
 ## Use it
 
