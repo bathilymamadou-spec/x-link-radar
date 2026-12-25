@@ -9,8 +9,7 @@ _Effective date: December 25, 2026 · Applies to X Link Radar v1.2.0_
 X Link Radar stores the following locally using your browser's extension storage (`chrome.storage.local` / `browser.storage.local`):
 
 - **Settings and preferences:** your watched link prefix, optional keyword/`from:` filter, check interval, freshness window, alert toggles (open, background tab, sound, notification), pause-after-open and quote-ignore options, and rate-limit cooldown state.
-- **Saved radars:** any link presets or filtered radars you save for quick switching.
-- **Seen links:** identifiers of links the extension has already handled so the same link is not opened twice. Clearing them with **Forget** removes this list.
+- **Seen links:** identifiers of links the extension has already handled so the same link is not opened twice. Clicking **Forget** clears this list.
 - **Recent history:** the last **50** matched links along with their post metadata and short text snippets so you can inspect context before clicking. Clicking **Clear** deletes this history.
 
 None of this data is sent to the developer or any third party.
@@ -23,13 +22,13 @@ None of this data is sent to the developer or any third party.
 ## Optional Bluesky watching (off by default)
 
 - Bluesky watching is **disabled by default**.
-- Access to `https://api.bsky.app/*` is declared as an **optional host permission** and is requested only when you explicitly enable Bluesky.
+- Access to `https://api.bsky.app/*` is declared as an **optional host permission** and is requested only when you explicitly enable Bluesky. In addition, the extension's Content Security Policy (`connect-src https://api.bsky.app`) restricts outbound network requests from extension pages strictly to `https://api.bsky.app`.
 - When enabled, your browser sends **only your watched link prefix and optional filter** directly to Bluesky's public search API (`api.bsky.app`). No Bluesky account or password is used, and no traffic passes through any developer server.
 - Turning Bluesky off stops all requests immediately.
 
-## Local QR code generation
+## Local TestFlight QR code generation
 
-When you display a QR code for a matched link (for example, to open a TestFlight beta on your phone), the QR code is generated **100% locally** inside the extension popup as an inline SVG. No link is sent to any external QR service.
+When you display a QR code for a matched TestFlight link to open a beta on your phone, the QR code is generated **100% locally** inside the extension popup as an inline SVG. No link is sent to any external QR service.
 
 ## Page-world script boundary (`world: "MAIN"`)
 
