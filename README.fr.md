@@ -6,7 +6,7 @@
 
 Une extension de navigateur qui surveille X pour y repérer les pass Claude, les bêtas TestFlight, les événements Luma et les liens d'invitation. Dès que quelqu'un en poste un, elle vous prévient ou l'ouvre directement.
 
-Je l'ai faite parce que les bons liens, comme les pass invités Claude Pro, partent en quelques secondes, et qu'on se lasse vite de rafraîchir X à la main. Elle tourne entièrement dans votre navigateur, sans clé API ni pistage. Elle existe en français et en anglais, selon la langue de votre navigateur.
+Je l'ai faite parce que les bons liens, comme les pass invités Claude Pro, partent en quelques secondes, et qu'on se lasse vite de rafraîchir X à la main. Elle tourne entièrement dans votre navigateur, sans clé API ni trackers.
 
 <p align="center"><img src="docs/popup-fr.png" width="360" alt="Le popup : surveillance des pass Claude, avec un filtre et deux liens trouvés"></p>
 
@@ -28,11 +28,11 @@ Le fichier est signé par Mozilla, donc l'extension reste installée quand vous 
 2. Ouvrez `chrome://extensions` et activez le **mode développeur** (**Developer mode**).
 3. Cliquez sur **Load unpacked** (« Charger l'extension non empaquetée ») et choisissez le dossier décompressé. Si Chrome dit que le fichier manifeste est introuvable, prenez le dossier qui contient directement `manifest.json`.
 
-![La page des extensions en anglais, avec Developer mode activé et le bouton Load unpacked](docs/install.png)
+![La page des extensions avec Developer mode activé et le bouton Load unpacked](docs/install.png)
 
 ### Mises à jour
 
-Firefox et Zen la mettent à jour tout seuls. Pas Chrome, Brave et Edge : à chaque nouvelle version, téléchargez le ZIP, remplacez les fichiers dans le même dossier et cliquez sur la flèche de rechargement de l'extension.
+Firefox et Zen la mettent à jour tout seuls. Pour Chrome, Brave et Edge : à chaque nouvelle version, téléchargez le ZIP, remplacez les fichiers dans le même dossier et cliquez sur la flèche de rechargement de l'extension.
 
 ## Utilisation
 
