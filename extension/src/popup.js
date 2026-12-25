@@ -98,7 +98,7 @@ const FOUND_SHOWN_MS = 60000;
 const X_ORIGINS = ["https://x.com/*", "https://twitter.com/*"];
 const BLUESKY_ORIGIN = Sources ? Sources.BLUESKY_ORIGIN : "https://api.bsky.app/*";
 const SVG_NS = "http://www.w3.org/2000/svg";
-const X_ONLY_OP_RE = /(?:^|[\s(-])(?:filter|min_faves|min_retweets|min_replies|to):/i;
+const X_ONLY_OP_RE = /(?:^|[\s(-])(?:filter|from|min_faves|min_retweets|min_replies|to):/i;
 
 const enqueueAction = Lib.createSerialQueue();
 
@@ -371,7 +371,7 @@ function updateQueryFilterHint(value, s) {
   setText(
     els.queryFilterHint,
     usesXOnly
-      ? "Optional. Operators like filter:, to:, and min_faves: only apply on X."
+      ? "Optional. Operators like from:, filter:, to:, and min_faves: only apply on X."
       : "Optional. Applies to X & Bluesky."
   );
 }
@@ -1220,6 +1220,8 @@ async function toggleWatchingUnlocked() {
   if (!next || next.ok === false) {
     if (next && next.reason === "permission_required") {
       showFeedback("Allow source access first.", true);
+    } else if (next && next.reason === "no_access") {
+      showFeedback("Allow X access first, or turn off X in Settings.", true);
     } else {
       showFeedback(running ? "Could not pause." : "Could not start.", true);
     }
