@@ -11,7 +11,7 @@ const { execFileSync, spawnSync } = require("node:child_process");
 const REPO_ROOT = path.resolve(__dirname, "..");
 const PACK_SCRIPT = path.join(REPO_ROOT, "scripts", "pack.cjs");
 const EXPECTED_CSP =
-  "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src https://api.bsky.app; base-uri 'none'; form-action 'none'";
+  "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'";
 
 const TINY_PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
@@ -24,10 +24,9 @@ function makeBaseManifests() {
     name: "X Link Radar",
     version: "1.2.0",
     description:
-      "Watches X and optional Bluesky for fresh Claude passes, betas, events, and invite links the moment they're posted.",
+      "Watches X for fresh Claude passes, TestFlight betas, Luma events, and invite links the moment they're posted.",
     homepage_url: "https://github.com/bathilymamadou-spec/x-link-radar",
     host_permissions: ["https://x.com/*", "https://twitter.com/*"],
-    optional_host_permissions: ["https://api.bsky.app/*"],
     content_security_policy: { extension_pages: EXPECTED_CSP },
     icons: { "16": "icons/icon16.png", "128": "icons/icon128.png" },
     action: {
@@ -50,7 +49,7 @@ function makeBaseManifests() {
     firefox: {
       ...shared,
       permissions: ["storage", "notifications", "alarms"],
-      background: { scripts: ["src/lib/matcher.js", "src/lib/sources.js", "src/lib/chime.js", "src/background.js"] },
+      background: { scripts: ["src/lib/matcher.js", "src/lib/chime.js", "src/background.js"] },
       browser_specific_settings: {
         gecko: {
           id: "x-link-radar@bathilymamadou-spec",
@@ -83,7 +82,7 @@ function createFixture(t, { chromeManifest, firefoxManifest, pkg } = {}) {
   for (const p of [
     "src/popup.html", "src/popup.js", "src/offscreen.html", "src/offscreen.js",
     "src/content.js", "src/main-hook.js", "src/background.js",
-    "src/lib/graphql-parser.js", "src/lib/matcher.js", "src/lib/sources.js", "src/lib/chime.js",
+    "src/lib/graphql-parser.js", "src/lib/matcher.js", "src/lib/chime.js",
   ]) {
     writeFile(dir, `extension/${p}`, p.endsWith(".html") ? "<!doctype html>\n" : '"use strict";\n');
   }
@@ -215,10 +214,10 @@ test("fails on version mismatch and invalid version format", (t) => {
 
 test("fails on missing referenced file and description > 132 chars", (t) => {
   const f1 = createFixture(t);
-  fs.unlinkSync(path.join(f1.dir, "extension/src/lib/sources.js"));
+  fs.unlinkSync(path.join(f1.dir, "extension/src/lib/chime.js"));
   const r1 = runPack(["--root", f1.dir, "--check"]);
   assert.notEqual(r1.status, 0);
-  assert.match(r1.stderr, /missing referenced file.*src\/lib\/sources\.js/);
+  assert.match(r1.stderr, /missing referenced file.*src\/lib\/chime\.js/);
 
   const d2 = makeBaseManifests();
   d2.chrome.description = d2.firefox.description = "x".repeat(133);
@@ -231,7 +230,7 @@ test("fails on missing referenced file and description > 132 chars", (t) => {
 test("fails on content_security_policy parity mismatch", (t) => {
   const defaults = makeBaseManifests();
   defaults.firefox.content_security_policy = {
-    extension_pages: "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'",
+    extension_pages: "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'",
   };
   const { dir } = createFixture(t, { chromeManifest: defaults.chrome, firefoxManifest: defaults.firefox });
   const res = runPack(["--root", dir, "--check"]);
@@ -262,7 +261,7 @@ test("fails on target-specific manifest invariants and invalid JSON", (t) => {
   defaults.chrome.browser_specific_settings = { gecko: { id: "bad@example" } };
   defaults.firefox.minimum_chrome_version = "120";
   defaults.firefox.permissions.push("offscreen");
-  defaults.firefox.optional_host_permissions = [];
+  defaults.firefox.optional_host_permissions = ["https://example.com/*"];
   delete defaults.firefox.browser_specific_settings.gecko.data_collection_permissions;
   const { dir } = createFixture(t, { chromeManifest: defaults.chrome, firefoxManifest: defaults.firefox });
   const res = runPack(["--root", dir, "--check"]);
@@ -280,28 +279,32 @@ test("fails on target-specific manifest invariants and invalid JSON", (t) => {
   assert.match(r2.stderr, /Invalid JSON in extension\/manifest\.json/);
 });
 
-test("real repo package.json and manifests pass preflight with v1.2.0 parity and Bluesky connect-src CSP", () => {
+test("real repo package.json and manifests pass preflight with v1.2.0 X-only parity and strict CSP", () => {
   const pack = require(PACK_SCRIPT);
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "package.json"), "utf8"));
   const chrome = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "extension/manifest.json"), "utf8"));
   const firefox = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "extension/manifest.firefox.json"), "utf8"));
 
-  assert.deepEqual(pack.runPreflight(REPO_ROOT).errors, []);
+  const res = pack.runPreflight(REPO_ROOT);
+  assert.deepEqual(res.errors, []);
   assert.equal(pkg.version, "1.2.0");
   assert.equal(chrome.version, "1.2.0");
   assert.equal(firefox.version, "1.2.0");
   assert.ok(chrome.description.length <= 132);
   assert.equal(chrome.description, firefox.description);
   assert.equal(chrome.homepage_url, firefox.homepage_url);
-  assert.deepEqual(chrome.optional_host_permissions, ["https://api.bsky.app/*"]);
-  assert.deepEqual(firefox.optional_host_permissions, ["https://api.bsky.app/*"]);
+  assert.equal(chrome.optional_host_permissions, undefined);
+  assert.equal(firefox.optional_host_permissions, undefined);
   assert.equal(chrome.content_security_policy.extension_pages, EXPECTED_CSP);
   assert.equal(firefox.content_security_policy.extension_pages, EXPECTED_CSP);
-  assert.match(chrome.content_security_policy.extension_pages, /\bconnect-src https:\/\/api\.bsky\.app\b/);
-  assert.match(firefox.content_security_policy.extension_pages, /\bconnect-src https:\/\/api\.bsky\.app\b/);
+  assert.doesNotMatch(chrome.content_security_policy.extension_pages, /\bconnect-src\b/);
+  assert.doesNotMatch(firefox.content_security_policy.extension_pages, /\bconnect-src\b/);
+  assert.deepEqual(firefox.background.scripts, ["src/lib/matcher.js", "src/lib/chime.js", "src/background.js"]);
   assert.deepEqual(firefox.browser_specific_settings.gecko, {
     id: "x-link-radar@bathilymamadou-spec",
     strict_min_version: "140.0",
     data_collection_permissions: { required: ["none"] },
   });
+  assert.ok(pack.buildZipBuffer(res.chromeFiles).entries > 0);
+  assert.ok(pack.buildZipBuffer(res.firefoxFiles).entries > 0);
 });

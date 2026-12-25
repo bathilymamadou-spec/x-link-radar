@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "X Link Radar",
   "version": "1.2.0",
-  "description": "Watches X and optional Bluesky for fresh Claude passes, betas, events, and invite links the moment they're posted.",
+  "description": "Watches X for fresh Claude passes, TestFlight betas, Luma events, and invite links the moment they're posted.",
   "homepage_url": "https://github.com/bathilymamadou-spec/x-link-radar",
   "minimum_chrome_version": "120",
   "permissions": [
@@ -15,11 +15,8 @@
     "https://x.com/*",
     "https://twitter.com/*"
   ],
-  "optional_host_permissions": [
-    "https://api.bsky.app/*"
-  ],
   "content_security_policy": {
-    "extension_pages": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src https://api.bsky.app; base-uri 'none'; form-action 'none'"
+    "extension_pages": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'"
   },
   "icons": {
     "16": "icons/icon16.png",
