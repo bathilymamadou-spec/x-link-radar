@@ -7,14 +7,22 @@
   const Lib = globalThis.XLinkRadarLib;
   if (!Lib) return;
 
-  const TCO_KEY_RE = /^https:\/\/t\.co\/[A-Za-z0-9]{4,32}$/i;
+  const TCO_KEY_RE = /^https?:\/\/t\.co\/([A-Za-z0-9]{4,32})\/?$/i;
   const TCO_URL_RE = /^https?:\/\/t\.co\/[A-Za-z0-9]+/i;
   const STATUS_HREF_RE = /^\/([A-Za-z0-9_]{1,15})\/status\/(\d{1,20})/;
+  const LOGIN_PATH_RE = /^\/(?:i\/flow\/login|login|account\/access)(?:\/|$)/;
+  const LOGIN_CONTROL_SELECTOR =
+    'a[href^="/i/flow/login"], a[href="/login"], [data-testid="loginButton"], input[autocomplete="username"]';
+  const LOGIN_COLUMN_SELECTOR =
+    'a[href^="/i/flow/login"], a[href="/login"], [data-testid="loginButton"]';
+  const NO_RESULTS_RE =
+    /(?:\bno results for\b|\baucun r[ée]sultat pour\b|\bno hay resultados para\b|\bnenhum resultado para\b|\bkeine ergebnisse f[üu]r\b|\bnessun risultato per\b|一致する結果はありません|검색\s*결과가\s*없습니다|没有找到|找不到相關結果|لا توجد نتائج لـ|ничего не найдено|sonu[çc] bulunamad[ıi]|geen resultaten voor)/i;
   const MAX_SENT_KEYS = 500;
   const MAX_TCO_CACHE = 500;
   const MAX_TWEETS_PER_BATCH = 100;
   const MAX_URLS_PER_TWEET = 20;
   const MAX_TEXT_LEN = 25000;
+  const MAX_TEXT_NODES = 500;
   const MAX_AUTO_OPEN_PER_POST = 3;
   const scriptBootAt = Date.now();
 
@@ -24,6 +32,7 @@
   // Wall-clock deadline: background tabs throttle timers, so counting ticks drifts.
   let nextReloadAt = Date.now() + Lib.DEFAULT_SETTINGS.intervalSec * 1000;
   let rateLimitedUntil = 0;
+  let authRequired = false;
   let rateLimitRemaining = null;
   let adaptiveIntervalSec = null;
   let lastPillClickAt = 0;
@@ -78,13 +87,21 @@
     sentKeys.add(key);
   }
 
+  function normalizeTcoKey(raw) {
+    if (typeof raw !== "string") return "";
+    const match = raw.trim().match(TCO_KEY_RE);
+    if (!match) return "";
+    return `https://t.co/${match[1]}`;
+  }
+
   function rememberTco(shortUrl, expandedUrl) {
     if (typeof shortUrl !== "string" || typeof expandedUrl !== "string") return false;
-    if (!TCO_KEY_RE.test(shortUrl)) return false;
+    const canonicalKey = normalizeTcoKey(shortUrl);
+    if (!canonicalKey) return false;
     if (expandedUrl.length > 2048 || !/^https?:\/\//i.test(expandedUrl)) return false;
-    const isNew = tcoMap[shortUrl] !== expandedUrl;
+    const isNew = tcoMap[canonicalKey] !== expandedUrl;
 
-    if (!(shortUrl in tcoMap)) {
+    if (!(canonicalKey in tcoMap)) {
       const keys = Object.keys(tcoMap);
       if (keys.length >= MAX_TCO_CACHE) {
         const dropCount = keys.length - (MAX_TCO_CACHE - 50);
@@ -93,8 +110,18 @@
         }
       }
     }
-    tcoMap[shortUrl] = expandedUrl;
+    tcoMap[canonicalKey] = expandedUrl;
     return isNew;
+  }
+
+  function getTargetOpts() {
+    return {
+      aliasPrefixes: Array.isArray(settings.aliasPrefixes) ? settings.aliasPrefixes : [],
+    };
+  }
+
+  function getAliasesSignature(rawAliases) {
+    return JSON.stringify(Array.isArray(rawAliases) ? rawAliases : []);
   }
 
   function isRateLimited() {
@@ -118,12 +145,16 @@
     return Math.max(Lib.MIN_INTERVAL_SEC, Math.round(base * (0.95 + Math.random() * 0.15)));
   }
 
+  function isOnLoginPath() {
+    return LOGIN_PATH_RE.test(location.pathname || "");
+  }
+
   function isOnSearchPage() {
-    return Lib.isTargetSearchUrl(location.href, settings.targetPrefix);
+    return Lib.isTargetSearchUrl(location.href, settings.targetPrefix, getTargetOpts());
   }
 
   function shouldShowHud() {
-    return isOnSearchPage();
+    return isOnSearchPage() || (authRequired && isWatchedTab && isOnLoginPath());
   }
 
   function isActiveOnThisPage() {
@@ -174,7 +205,23 @@
       source,
       resetEpochSec: Number.isFinite(resetEpochSec) ? resetEpochSec : null,
     });
-    if (next) applyState(next);
+    if (next && typeof next === "object" && next.ok !== false) applyState(next);
+  }
+
+  function triggerAuthRequired() {
+    const canReport =
+      isActiveOnThisPage() ||
+      (Boolean(settings.enabled) && isWatchedTab && isOnLoginPath());
+    if (!canReport) return;
+
+    const wasAuthRequired = authRequired;
+    authRequired = true;
+    syncHud();
+    if (!wasAuthRequired) {
+      safeSendMessage({ type: "REPORT_AUTH_REQUIRED" }).then((next) => {
+        if (next && typeof next === "object" && next.ok !== false) applyState(next);
+      });
+    }
   }
 
   async function tryClaimWatcher() {
@@ -187,13 +234,15 @@
       type: "CLAIM_WATCHER",
       url: location.href,
     });
-    if (state) applyState(state);
+    if (state && typeof state === "object" && state.ok !== false) applyState(state);
   }
 
   function applyState(state) {
-    if (!state || typeof state !== "object") return;
+    if (!state || typeof state !== "object" || state.ok === false) return;
     const wasActive = isActiveOnThisPage();
     const prevPrefix = settings.targetPrefix;
+    const prevFilter = settings.queryFilter || "";
+    const prevAliases = getAliasesSignature(settings.aliasPrefixes);
 
     if (state.settings && typeof state.settings === "object") {
       settings = { ...Lib.DEFAULT_SETTINGS, ...state.settings };
@@ -207,11 +256,28 @@
     if (typeof state.rateLimitedUntil === "number") {
       rateLimitedUntil = state.rateLimitedUntil;
     }
+    if (typeof state.authRequired === "boolean") {
+      authRequired = state.authRequired;
+    }
 
-    if (prevPrefix !== settings.targetPrefix) {
+    const nextFilter = settings.queryFilter || "";
+    const nextAliases = getAliasesSignature(settings.aliasPrefixes);
+    const targetChanged =
+      prevPrefix !== settings.targetPrefix ||
+      prevFilter !== nextFilter ||
+      prevAliases !== nextAliases;
+
+    if (targetChanged) {
       sentKeys.clear();
       scannedArticles = new WeakSet();
       pendingArticles.clear();
+      earlyStatus = null;
+      rateLimitRemaining = null;
+      adaptiveIntervalSec = null;
+      if (typeof state.authRequired !== "boolean") {
+        authRequired = false;
+      }
+      scheduleReload();
     }
 
     const nowActive = isActiveOnThisPage();
@@ -226,8 +292,9 @@
         handleSearchStatus(earlyStatus.data);
       }
       earlyStatus = null;
-    } else if (nowActive && prevPrefix !== settings.targetPrefix) {
+    } else if (nowActive && targetChanged) {
       signalMainHookReady();
+      sendHeartbeat();
       queueAllArticles();
       scheduleDomScan(100);
     } else if (secondsUntilReload() > getEffectiveIntervalSec() * 1.1 + 5) {
@@ -277,8 +344,67 @@
     });
   }
 
+  function inferMatchedPrefixFromText(match, text, targetPrefix, targetOpts) {
+    if (match && typeof match.matchedPrefix === "string" && match.matchedPrefix) {
+      return match.matchedPrefix;
+    }
+    const spec = Lib.parseTargetSpec(targetPrefix, targetOpts);
+    if (!spec) return targetPrefix;
+    if (spec.prefixes.length === 1) return spec.prefixes[0];
+
+    const lowerText = String(text || "").toLowerCase();
+    const lowerToken = String((match && match.token) || "").toLowerCase();
+    for (const p of spec.prefixes) {
+      if (lowerToken && lowerText.includes((p + lowerToken).toLowerCase())) {
+        return p;
+      }
+    }
+    for (const p of spec.prefixes) {
+      const pSpec = Lib.parseTargetPrefix(p);
+      if (
+        pSpec &&
+        pSpec.queryParam &&
+        lowerText.includes(`${pSpec.host}${pSpec.path}`.toLowerCase())
+      ) {
+        return p;
+      }
+    }
+    return spec.canonicalPrefix;
+  }
+
+  function matchCandidateDetailed(candidateUrl, targetPrefix, targetOpts) {
+    if (typeof Lib.matchTargetUrlDetailed === "function") {
+      return Lib.matchTargetUrlDetailed(candidateUrl, targetPrefix, targetOpts);
+    }
+    const match = Lib.matchTargetUrl(candidateUrl, targetPrefix, targetOpts);
+    return match ? { ...match, matchedPrefix: targetPrefix } : null;
+  }
+
   function emitPostMatches(matches, meta) {
     if (matches.length === 0) return;
+    const rawText = typeof meta.text === "string" ? meta.text.slice(0, MAX_TEXT_LEN) : "";
+    const decodeEntities = Boolean(meta.decodeEntities);
+    if (
+      settings.queryFilter &&
+      !Lib.matchesTextFilter(
+        {
+          text: rawText,
+          author: meta.author || "",
+          isQuoted: Boolean(meta.isQuoted),
+          isRetweet: Boolean(meta.isRetweet),
+        },
+        settings.queryFilter
+      )
+    ) {
+      return;
+    }
+    const snippet = rawText
+      ? Lib.sanitizeSnippet(rawText, {
+          maxLen: 160,
+          decodeEntities,
+          stripUrls: true,
+        })
+      : "";
     const allowAutoOpen = matches.length <= MAX_AUTO_OPEN_PER_POST;
     const capped = matches.slice(0, MAX_AUTO_OPEN_PER_POST);
     for (const match of capped) {
@@ -286,13 +412,16 @@
         key: match.key,
         token: match.token,
         url: match.url,
+        matchedPrefix: match.matchedPrefix || settings.targetPrefix,
         tweetUrl: meta.tweetUrl,
+        postUrl: meta.tweetUrl,
         author: meta.author,
         publishedAt: meta.publishedAt,
         isQuoted: meta.isQuoted,
         isRetweet: meta.isRetweet,
         allowAutoOpen,
-        source: meta.source,
+        source: "x",
+        snippet,
       });
     }
   }
@@ -317,6 +446,7 @@
     if (!Array.isArray(data.tweets)) return;
 
     const targetPrefix = settings.targetPrefix;
+    const targetOpts = getTargetOpts();
     const tweetCount = Math.min(data.tweets.length, MAX_TWEETS_PER_BATCH);
     for (let i = 0; i < tweetCount; i++) {
       const tweet = data.tweets[i];
@@ -324,6 +454,7 @@
 
       const foundKeys = new Set();
       const postMatches = [];
+      const safeText = typeof tweet.text === "string" ? tweet.text.slice(0, MAX_TEXT_LEN) : "";
 
       if (Array.isArray(tweet.urls)) {
         const urlCount = Math.min(tweet.urls.length, MAX_URLS_PER_TWEET);
@@ -336,20 +467,22 @@
               : typeof entry.url === "string"
                 ? entry.url
                 : "";
-          const match = Lib.matchTargetUrl(candidateUrl, targetPrefix);
+          const match = matchCandidateDetailed(candidateUrl, targetPrefix, targetOpts);
           if (!match || foundKeys.has(match.key)) continue;
           foundKeys.add(match.key);
           postMatches.push(match);
         }
       }
 
-      if (typeof tweet.text === "string" && tweet.text) {
-        const safeText = tweet.text.slice(0, MAX_TEXT_LEN);
-        const textMatches = Lib.extractTargetUrlsFromText(safeText, targetPrefix);
+      if (safeText) {
+        const textMatches = Lib.extractTargetUrlsFromText(safeText, targetPrefix, targetOpts);
         for (const match of textMatches) {
           if (foundKeys.has(match.key)) continue;
           foundKeys.add(match.key);
-          postMatches.push(match);
+          postMatches.push({
+            ...match,
+            matchedPrefix: inferMatchedPrefixFromText(match, safeText, targetPrefix, targetOpts),
+          });
         }
       }
 
@@ -360,7 +493,8 @@
         publishedAt: Number.isFinite(tweet.publishedAt) ? tweet.publishedAt : null,
         isQuoted: Boolean(tweet.isQuoted),
         isRetweet: Boolean(tweet.isRetweet),
-        source: "graphql",
+        text: safeText,
+        decodeEntities: true,
       });
     }
   }
@@ -394,7 +528,7 @@
 
     const outerTime =
       allTimes.find((t) => {
-        const quoteWrapper = t.closest('[role="link"][tabindex="0"]');
+        const quoteWrapper = t.closest('[role="link"][tabindex="0"], [data-testid="quoteTweet"]');
         return !quoteWrapper || !article.contains(quoteWrapper);
       }) || allTimes[0];
 
@@ -427,6 +561,56 @@
     return { ...extractTimeMeta(outerTime), isQuoted: false };
   }
 
+  function extractDomTweetText(block) {
+    if (!block) return "";
+    const parts = [];
+    let visited = 0;
+
+    function walk(node) {
+      if (!node || visited >= MAX_TEXT_NODES) return;
+      visited++;
+
+      if (node.nodeType === 3) {
+        const val = typeof node.nodeValue === "string" ? node.nodeValue : node.textContent;
+        if (typeof val === "string" && val) parts.push(val);
+        return;
+      }
+
+      if (node.nodeType !== 1 && node.nodeType !== undefined) return;
+
+      const tag = String(node.tagName || "").toUpperCase();
+      if (tag === "BR") {
+        parts.push(" ");
+        return;
+      }
+      if (tag === "IMG") {
+        const alt = typeof node.getAttribute === "function" ? node.getAttribute("alt") : "";
+        if (alt) parts.push(alt);
+        return;
+      }
+
+      const ariaHidden =
+        typeof node.getAttribute === "function" ? node.getAttribute("aria-hidden") : null;
+      if (ariaHidden === "true") {
+        const text = (node.textContent || "").trim();
+        if (text === "\u2026" || text === "...") return;
+      }
+
+      if (node.childNodes === undefined) {
+        if (typeof node.textContent === "string" && node.textContent) parts.push(node.textContent);
+        return;
+      }
+
+      for (let i = 0; i < node.childNodes.length; i++) {
+        if (visited >= MAX_TEXT_NODES) break;
+        walk(node.childNodes[i]);
+      }
+    }
+
+    walk(block);
+    return parts.join("").slice(0, MAX_TEXT_LEN);
+  }
+
   function scanArticle(article) {
     if (!article || !article.isConnected) return;
     if (scannedArticles.has(article)) return;
@@ -438,16 +622,22 @@
     if (settings.maxAgeSec > 0 && !article.querySelector("time[datetime]")) return;
 
     const targetPrefix = settings.targetPrefix;
-    const spec = Lib.parseTargetPrefix(targetPrefix);
+    const targetOpts = getTargetOpts();
+    const spec = Lib.parseTargetSpec(targetPrefix, targetOpts);
     if (!spec) return;
 
     const groups = new Map();
+    const groupTexts = new Map();
+
+    function getGroupKey(ctx) {
+      return `${ctx.isQuoted ? "q" : "o"}:${ctx.tweetUrl}:${ctx.publishedAt}`;
+    }
 
     function addGroupMatch(ctx, match) {
-      const groupKey = `${ctx.isQuoted ? "q" : "o"}:${ctx.tweetUrl}:${ctx.publishedAt}`;
+      const groupKey = getGroupKey(ctx);
       let group = groups.get(groupKey);
       if (!group) {
-        group = { ctx, seen: new Set(), matches: [] };
+        group = { ctx, groupKey, seen: new Set(), matches: [] };
         groups.set(groupKey, group);
       }
       if (group.seen.has(match.key)) return;
@@ -460,16 +650,17 @@
       const href = anchor.getAttribute("href") || "";
       if (!href) continue;
 
-      const directMatch = Lib.matchTargetUrl(href, targetPrefix);
+      const directMatch = matchCandidateDetailed(href, targetPrefix, targetOpts);
       if (directMatch) {
         addGroupMatch(resolveDomTimeContext(anchor, article), directMatch);
         continue;
       }
 
       if (TCO_URL_RE.test(href)) {
-        const mapped = tcoMap[href];
+        const tcoKey = normalizeTcoKey(href);
+        const mapped = tcoKey ? tcoMap[tcoKey] : "";
         if (!mapped) continue;
-        const parsedMapped = Lib.matchTargetUrl(mapped, targetPrefix);
+        const parsedMapped = matchCandidateDetailed(mapped, targetPrefix, targetOpts);
         if (parsedMapped) {
           addGroupMatch(resolveDomTimeContext(anchor, article), parsedMapped);
         }
@@ -478,14 +669,22 @@
 
     const textBlocks = article.querySelectorAll('[data-testid="tweetText"]');
     for (const block of textBlocks) {
-      const text = (block.textContent || "").trim().slice(0, MAX_TEXT_LEN);
-      if (!text.toLowerCase().includes(spec.host)) continue;
-      const extracted = Lib.extractTargetUrlsFromText(text, targetPrefix);
+      const ctx = resolveDomTimeContext(block, article);
+      const groupKey = getGroupKey(ctx);
+      const text = extractDomTweetText(block);
+      if (text) {
+        const prev = groupTexts.get(groupKey) || "";
+        if (text.length > prev.length) groupTexts.set(groupKey, text);
+      }
+      if (!Lib.textMentionsTargetHost(text, targetPrefix, targetOpts)) continue;
+      const extracted = Lib.extractTargetUrlsFromText(text, targetPrefix, targetOpts);
       if (extracted.length === 0) continue;
 
-      const ctx = resolveDomTimeContext(block, article);
       for (const match of extracted) {
-        addGroupMatch(ctx, match);
+        addGroupMatch(ctx, {
+          ...match,
+          matchedPrefix: inferMatchedPrefixFromText(match, text, targetPrefix, targetOpts),
+        });
       }
     }
 
@@ -497,7 +696,8 @@
         publishedAt: group.ctx.publishedAt,
         isQuoted: group.ctx.isQuoted,
         isRetweet: false,
-        source: "dom",
+        text: groupTexts.get(group.groupKey) || "",
+        decodeEntities: false,
       });
     }
   }
@@ -536,8 +736,8 @@
   }
 
   function clickShowNewPostsPill() {
-    if (!isActiveOnThisPage() || isRateLimited()) return;
-    if (!Lib.isLatestSearchUrl(location.href, settings.targetPrefix)) return;
+    if (!isActiveOnThisPage() || isRateLimited() || authRequired) return;
+    if (!Lib.isLatestSearchUrl(location.href, settings.targetPrefix, getTargetOpts())) return;
     const now = Date.now();
     if (now - lastPillClickAt < 3000) return;
 
@@ -548,9 +748,11 @@
     for (const btn of buttons) {
       if (btn.closest('article, [data-testid="UserCell"]')) continue;
       const label = (btn.textContent || "").trim();
-      if (label && Lib.matchesShowNewPostsLabel(label)) {
+      if (label && label.length <= 64 && Lib.matchesShowNewPostsLabel(label)) {
         lastPillClickAt = now;
         btn.click();
+        scheduleReload();
+        sendHeartbeat();
         queueAllArticles();
         scheduleDomScan(450);
         return;
@@ -558,15 +760,137 @@
     }
   }
 
+  function collectNonNoiseText(root) {
+    if (!root) return "";
+    if (root.childNodes === undefined) {
+      return typeof root.textContent === "string" ? root.textContent : "";
+    }
+    const parts = [];
+    let visited = 0;
+    const MAX_NODES = 1000;
+
+    function walk(node) {
+      if (!node || visited >= MAX_NODES) return;
+      visited++;
+      if (node.nodeType === 3) {
+        const val = typeof node.nodeValue === "string" ? node.nodeValue : node.textContent;
+        if (typeof val === "string" && val) parts.push(val);
+        return;
+      }
+      if (node.nodeType !== 1 && node.nodeType !== undefined) return;
+      const tag = String(node.tagName || "").toUpperCase();
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SCRIPT" || tag === "STYLE") {
+        return;
+      }
+      const testId =
+        typeof node.getAttribute === "function" ? node.getAttribute("data-testid") : "";
+      if (testId === "UserCell" || testId === "SearchBox_Search_Input") return;
+      if (
+        typeof node.getAttribute === "function" &&
+        node.getAttribute("role") === "combobox"
+      ) {
+        return;
+      }
+      if (node.childNodes === undefined) {
+        if (typeof node.textContent === "string" && node.textContent) parts.push(node.textContent);
+        return;
+      }
+      for (let i = 0; i < node.childNodes.length; i++) {
+        if (visited >= MAX_NODES) break;
+        walk(node.childNodes[i]);
+      }
+    }
+
+    walk(root);
+    return parts.join(" ");
+  }
+
+  function stripLiteralInsensitive(text, needle) {
+    if (!text || !needle) return text;
+    const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return text.replace(new RegExp(escaped, "gi"), " ");
+  }
+
+  function stripEchoedQuery(text) {
+    let out = typeof text === "string" ? text : "";
+    if (!out) return "";
+    try {
+      const q = new URL(location.href).searchParams.get("q") || "";
+      if (q && q.length <= 512) out = stripLiteralInsensitive(out, q);
+    } catch {
+      // Ignore malformed URL.
+    }
+    const filter = (settings.queryFilter || "").trim();
+    if (filter && filter.length <= 256) out = stripLiteralInsensitive(out, filter);
+    return out;
+  }
+
+  function hasLoginWallDom() {
+    if (isOnLoginPath()) return true;
+
+    const dialogs = document.querySelectorAll('[role="dialog"], [data-testid="sheetDialog"]');
+    for (const dialog of dialogs) {
+      if (dialog.querySelector && dialog.querySelector(LOGIN_CONTROL_SELECTOR)) {
+        return true;
+      }
+    }
+
+    const col = document.querySelector('[data-testid="primaryColumn"]');
+    if (!col) return false;
+    if (col.querySelectorAll('article[data-testid="tweet"]').length > 0) return false;
+
+    if (col.querySelector && col.querySelector(LOGIN_COLUMN_SELECTOR)) {
+      return true;
+    }
+
+    const emptyStates = col.querySelectorAll
+      ? col.querySelectorAll('[data-testid="emptyState"]')
+      : [];
+    for (const emptyEl of emptyStates) {
+      if (Lib.isXLoginWallText(stripEchoedQuery(emptyEl.textContent || ""))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function detectLoginWall() {
+    if (authRequired) return;
+    const canCheck =
+      isActiveOnThisPage() ||
+      (Boolean(settings.enabled) && isWatchedTab && isOnLoginPath());
+    if (!canCheck) return;
+    if (Date.now() - scriptBootAt <= 3000) return;
+    if (document.readyState !== "complete") return;
+    if (!hasLoginWallDom()) return;
+
+    triggerAuthRequired();
+  }
+
   function detectXErrorScreen() {
-    if (!isActiveOnThisPage() || isRateLimited()) return;
+    if (!isActiveOnThisPage() || isRateLimited() || authRequired) return;
     if (Date.now() - scriptBootAt <= 3000) return;
     if (document.readyState !== "complete") return;
 
     const col = document.querySelector('[data-testid="primaryColumn"]');
     if (!col) return;
     if (col.querySelectorAll('article[data-testid="tweet"]').length > 0) return;
-    if (!Lib.isXErrorText(col.textContent || "")) return;
+
+    if (col.querySelector && col.querySelector('[data-testid="error-detail"]')) {
+      reportRateLimit("dom_error", null);
+      return;
+    }
+
+    const emptyState = col.querySelector
+      ? col.querySelector('[data-testid="emptyState"]')
+      : null;
+    if (emptyState && NO_RESULTS_RE.test(stripEchoedQuery(collectNonNoiseText(emptyState)))) {
+      return;
+    }
+
+    const text = stripEchoedQuery(collectNonNoiseText(col));
+    if (NO_RESULTS_RE.test(text)) return;
+    if (!Lib.isXErrorText(text)) return;
 
     reportRateLimit("dom_error", null);
   }
@@ -877,7 +1201,9 @@
       if (!event.isTrusted) return;
       window.location.href = Lib.ensureLatestSearchUrl(
         location.href,
-        settings.targetPrefix
+        settings.targetPrefix,
+        settings.queryFilter,
+        getTargetOpts()
       );
     });
 
@@ -889,7 +1215,9 @@
         type: "TOGGLE_ENABLED",
         enabled: !isActiveOnThisPage(),
       });
-      applyState(next);
+      if (next && typeof next === "object" && next.ok !== false) {
+        applyState(next);
+      }
     });
 
     const reloadBtn = iconButton("Check now", ICON_RELOAD, () => window.location.reload());
@@ -909,9 +1237,35 @@
     hudRefs = { bar, toast, gecko, status, detail, latestBtn, toggleBtn, reloadBtn, minBtn };
   }
 
+  function toastPrefixLabel(item) {
+    if (typeof item.matchedPrefix === "string" && item.matchedPrefix) {
+      return item.matchedPrefix;
+    }
+    try {
+      const parsed = new URL(item.url);
+      const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+      const token = typeof item.token === "string" ? item.token : "";
+      if (token && parsed.search) {
+        const idx = parsed.search.indexOf(token);
+        if (idx > 0) {
+          return `${host}${parsed.pathname}${parsed.search.slice(0, idx)}`;
+        }
+      }
+      if (token && parsed.pathname && parsed.pathname !== "/") {
+        const idx = parsed.pathname.indexOf(token);
+        if (idx > 0) {
+          return `${host}${parsed.pathname.slice(0, idx)}`;
+        }
+      }
+      return `${host}/`;
+    } catch {
+      return settings.targetPrefix;
+    }
+  }
+
   function showToast(item) {
     if (!item || !item.url || !shouldShowHud()) return;
-    if (!/^https:\/\//i.test(item.url)) return;
+    if (!Lib.isSafeHttpsUrl(item.url)) return;
     mountHud();
     if (!hudRefs) return;
 
@@ -936,7 +1290,7 @@
       });
     }
     link.append(
-      el("span", "prefix", token ? settings.targetPrefix : item.url),
+      el("span", "prefix", token ? toastPrefixLabel(item) : item.url),
       code,
       outcome
     );
@@ -962,14 +1316,19 @@
 
     hudHost.style.display = "block";
     const active = isActiveOnThisPage();
+    const needsAuth = authRequired && Boolean(settings.enabled) && isWatchedTab;
     const rateLimited = active && isRateLimited();
     const needsLatest =
-      isOnSearchPage() && !Lib.isLatestSearchUrl(location.href, settings.targetPrefix);
+      isOnSearchPage() &&
+      !Lib.isLatestSearchUrl(location.href, settings.targetPrefix, getTargetOpts());
 
     const found = sessionHits > 0 ? `${sessionHits} link${sessionHits === 1 ? "" : "s"}` : "";
     let status = "Paused";
     let details = [found];
-    if (rateLimited) {
+    if (needsAuth) {
+      status = "Sign in to X";
+      details = [found];
+    } else if (rateLimited) {
       const remainSec = Math.max(1, Math.ceil((rateLimitedUntil - Date.now()) / 1000));
       status = "Waiting for X";
       details = [Lib.formatCountdownShort(remainSec), found];
@@ -986,16 +1345,16 @@
       details = [];
     }
     if (hudMinimized) details = details.slice(0, 1);
-    else if (needsLatest) details = [];
+    else if (needsLatest && !needsAuth) details = [];
 
     const theme = pageTheme();
     for (const name of ["dim", "black"]) hudRefs.bar.classList.toggle(name, theme === name);
     hudRefs.bar.classList.toggle("minimized", hudMinimized);
 
-    hudRefs.gecko.classList.toggle("on", active);
+    hudRefs.gecko.classList.toggle("on", active && !needsAuth);
     hudRefs.status.textContent = status;
     // A running clock says enough when the bar is small.
-    hudRefs.status.classList.toggle("hidden", hudMinimized && active && !rateLimited);
+    hudRefs.status.classList.toggle("hidden", hudMinimized && active && !rateLimited && !needsAuth);
     hudRefs.detail.textContent = details.filter(Boolean).join("   ");
     hudRefs.detail.classList.toggle("hidden", !hudRefs.detail.textContent);
 
@@ -1006,10 +1365,13 @@
         : "Start";
     hudRefs.toggleBtn.classList.toggle("go", !active);
 
-    hudRefs.latestBtn.classList.toggle("hidden", hudMinimized || !needsLatest);
+    hudRefs.latestBtn.classList.toggle("hidden", hudMinimized || !needsLatest || needsAuth);
     hudRefs.toggleBtn.classList.toggle("hidden", hudMinimized);
-    // Reloading checks nothing while paused or while X refuses to answer.
-    hudRefs.reloadBtn.classList.toggle("hidden", hudMinimized || !active || rateLimited);
+    // Reloading checks nothing while paused, signed out, or while X refuses to answer.
+    hudRefs.reloadBtn.classList.toggle(
+      "hidden",
+      hudMinimized || !active || rateLimited || needsAuth
+    );
     const label = hudMinimized ? "Expand" : "Minimize";
     hudRefs.minBtn.title = label;
     hudRefs.minBtn.setAttribute("aria-label", label);
@@ -1019,7 +1381,13 @@
   }
 
   function handleSearchStatus(data) {
-    if (data.type === "SEARCH_OK") {
+    if (data.type === "AUTH_REQUIRED") {
+      triggerAuthRequired();
+    } else if (data.type === "SEARCH_OK") {
+      if (authRequired) {
+        authRequired = false;
+        syncHud();
+      }
       if (!isRateLimited()) safeSendMessage({ type: "SEARCH_HEALTHY" });
     } else if (data.type === "SEARCH_FAILED") {
       reportRateLimit("dom_error", null);
@@ -1095,6 +1463,7 @@
         if (location.href !== lastUrl) {
           lastUrl = location.href;
           refreshStateFromBackground();
+          detectLoginWall();
           signalMainHookReady();
         }
 
@@ -1107,7 +1476,9 @@
         }
 
         if (isActiveOnThisPage()) {
-          if (isRateLimited()) {
+          if (authRequired) {
+            // Wait for the user to sign in again rather than reloading a login wall.
+          } else if (isRateLimited()) {
             // Wait for the cooldown to end.
           } else if (rateLimitedUntil > 0) {
             rateLimitedUntil = 0;
@@ -1140,7 +1511,10 @@
 
     intervalIds.push(
       setInterval(() => {
-        if (!teardownIfInvalidated()) detectXErrorScreen();
+        if (!teardownIfInvalidated()) {
+          detectLoginWall();
+          detectXErrorScreen();
+        }
       }, 3000)
     );
 

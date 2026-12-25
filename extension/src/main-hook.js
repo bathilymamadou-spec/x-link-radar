@@ -99,9 +99,22 @@
   function reportFailure(endpoint, status, rateMeta) {
     if (status === 429) {
       emitRateLimited(endpoint, rateMeta);
+    } else if (status === 401) {
+      emit("AUTH_REQUIRED", { endpoint, status: 401 });
     } else {
-      emit("SEARCH_FAILED", { endpoint });
+      emit("SEARCH_FAILED", { endpoint, status });
     }
+  }
+
+  function hasAuthErrorPayload(payload) {
+    const parser = globalThis.XLinkRadarGraphQL;
+    return Boolean(
+      payload &&
+        typeof payload === "object" &&
+        parser &&
+        typeof parser.hasAuthError === "function" &&
+        parser.hasAuthError(payload)
+    );
   }
 
   function handlePayload(endpoint, payload, rateMeta) {
@@ -179,7 +192,12 @@
   const originalFetch = window.fetch;
   if (typeof originalFetch === "function") {
     window.fetch = function (...args) {
-      const endpoint = getEndpoint(extractRequestUrl(args[0]));
+      let endpoint = null;
+      try {
+        endpoint = getEndpoint(extractRequestUrl(args[0]));
+      } catch {
+        endpoint = null;
+      }
       const promise = originalFetch.apply(this, args);
 
       if (endpoint && promise && typeof promise.then === "function") {
@@ -189,6 +207,22 @@
               if (!response) return;
               const rateMeta = extractFetchRateHeaders(response);
               if (response.status >= 400) {
+                if (response.status === 403 && typeof response.clone === "function") {
+                  response
+                    .clone()
+                    .json()
+                    .then((json) => {
+                      if (hasAuthErrorPayload(json)) {
+                        emit("AUTH_REQUIRED", { endpoint, status: 403 });
+                      } else {
+                        reportFailure(endpoint, response.status, rateMeta);
+                      }
+                    })
+                    .catch(() => {
+                      reportFailure(endpoint, response.status, rateMeta);
+                    });
+                  return;
+                }
                 reportFailure(endpoint, response.status, rateMeta);
                 return;
               }
@@ -235,6 +269,26 @@
             try {
               const rateMeta = extractXhrRateHeaders(this);
               if (this.status >= 400) {
+                if (this.status === 403) {
+                  let json = null;
+                  try {
+                    if (this.responseType === "json" && this.response) {
+                      json = this.response;
+                    } else if (
+                      (this.responseType === "" || this.responseType === "text") &&
+                      typeof this.responseText === "string" &&
+                      this.responseText
+                    ) {
+                      json = JSON.parse(this.responseText);
+                    }
+                  } catch {
+                    json = null;
+                  }
+                  if (hasAuthErrorPayload(json)) {
+                    emit("AUTH_REQUIRED", { endpoint, status: 403 });
+                    return;
+                  }
+                }
                 reportFailure(endpoint, this.status, rateMeta);
                 return;
               }
