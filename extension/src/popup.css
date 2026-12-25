@@ -112,6 +112,7 @@ input[type="radio"] {
 .menu .name,
 .menu .hint,
 .code,
+.site,
 .author,
 .snippet {
   overflow: hidden;
@@ -120,7 +121,6 @@ input[type="radio"] {
   unicode-bidi: isolate;
 }
 
-.site,
 .src,
 .qr-url {
   unicode-bidi: isolate;
@@ -562,7 +562,8 @@ input[type="radio"] {
   white-space: nowrap;
 }
 
-.site { flex: none; color: var(--ink); }
+.site { flex: 0 1 auto; max-width: 55%; min-width: 0; color: var(--ink); }
+.author { flex: 1 1 auto; min-width: 44px; }
 .src, .age { flex: none; }
 
 .snippet {
@@ -680,7 +681,7 @@ a.quiet.post.ghost { visibility: hidden; }
   box-shadow: 0 10px 28px rgb(0 0 0 / 0.28);
 }
 
-.qr-dialog:focus:not(:focus-visible) { outline: none; }
+.qr-dialog:focus { outline: none; }
 .qr-dialog::backdrop { background: rgb(0 0 0 / 0.45); }
 .qr-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .qr-head h2 { font-size: 0.9375rem; line-height: 1.25rem; font-weight: 600; }

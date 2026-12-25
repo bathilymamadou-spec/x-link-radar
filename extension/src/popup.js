@@ -368,7 +368,8 @@ function showSettings(open, focusTarget = null) {
   els.settingsView.hidden = !open;
   els.mainView.hidden = open;
   if (!open) setQueryFilterError("");
-  (focusTarget || (open ? els.closeSettingsBtn : els.openSettingsBtn)).focus();
+  if (focusTarget) focusTarget.focus();
+  else if (usingKeyboard) (open ? els.closeSettingsBtn : els.openSettingsBtn).focus();
 }
 
 const openFilterSettings = (selectAll = false) => {
