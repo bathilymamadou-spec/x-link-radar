@@ -4,6 +4,7 @@ const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 
 const Sources = require("../extension/src/lib/sources.js");
+const RealLib = require("../extension/src/lib/matcher.js");
 
 const VALID_PLC_DID = "did:plc:abcdefghijklmnopqrstuvwx";
 const OTHER_PLC_DID = "did:plc:zyxwvutsrqponmlkjihgfedc";
@@ -154,19 +155,17 @@ describe("constants and PROVIDERS", () => {
 });
 
 describe("sanitizePostUrl", () => {
-  const stubLib = makeStubLib();
-
-  it("validates X post URLs via lib.sanitizeTweetUrl and fallback regex", () => {
+  it("validates X post URLs strictly via lib.sanitizeTweetUrl", () => {
     assert.deepEqual(
-      Sources.sanitizePostUrl("https://twitter.com/Alice_1/status/1234567890", "x", stubLib),
+      Sources.sanitizePostUrl("https://twitter.com/Alice_1/status/1234567890", "x", RealLib),
       { author: "Alice_1", postUrl: "https://x.com/Alice_1/status/1234567890" }
     );
     assert.deepEqual(
-      Sources.sanitizePostUrl("https://x.com/i/web/status/42", undefined),
+      Sources.sanitizePostUrl("https://x.com/i/web/status/42", undefined, RealLib),
       { author: "", postUrl: "https://x.com/i/web/status/42" }
     );
     assert.deepEqual(
-      Sources.sanitizePostUrl("https://evil.com/alice/status/12345", "x", stubLib),
+      Sources.sanitizePostUrl("https://evil.com/alice/status/12345", "x", RealLib),
       { author: "", postUrl: "" }
     );
   });
@@ -240,13 +239,11 @@ describe("buildBlueskySearchUrl", () => {
     assert.equal(parsed.searchParams.get("q"), '"claude.ai/referral/" -spam');
   });
 
-  it("extracts lang:xx into dedicated param and strips X-only and blocked operators", () => {
+  it("extracts lang:xx into dedicated param and strips X-only ops (failing closed on blocked ops)", () => {
     const filter = [
       "lang:en",
-      "lang:fr",
       "from:alice",
       "-from:bob",
-      "from:alice.bsky.social",
       "filter:links",
       "-filter:replies",
       "min_faves:10",
@@ -254,32 +251,22 @@ describe("buildBlueskySearchUrl", () => {
       "min_replies:1",
       "to:bob",
       "-to:carol",
-      "domain:evil.com",
-      "since:2026-01-01",
-      "until:2026-12-31",
-      "since_time:100",
-      "until_time:200",
-      "since_id:111",
-      "max_id:222",
-      "within_time:1d",
-      "url:secret",
-      "site:example.com",
-      "geocode:1,2,3",
-      "near:paris",
-      "within:10km",
       "-lang:de",
-      "lang:english",
       "-walletini",
     ].join(" ");
-    const parsed = new URL(Sources.buildBlueskySearchUrl("discord.gg/", filter));
+    const parsed = new URL(Sources.buildBlueskySearchUrl("discord.gg/", filter, { lib: RealLib }));
     assert.equal(parsed.searchParams.get("lang"), "en");
     assert.equal(parsed.searchParams.get("q"), '"discord.gg/" -walletini');
+
+    const withBlocked = new URL(Sources.buildBlueskySearchUrl("discord.gg/", "since:2026-01-01 -walletini", { lib: RealLib }));
+    assert.equal(withBlocked.searchParams.get("q"), '"discord.gg/"');
   });
 
   it("supports 3-letter lang codes and aliasPrefixes with parenthesized OR terms", () => {
     const parsed = new URL(
-      Sources.buildBlueskySearchUrl("lu.ma/", "lang:jpn beta OR invite", {
+      Sources.buildBlueskySearchUrl("lu.ma/", "lang:jpn (beta OR invite)", {
         aliasPrefixes: ["luma.com/", "lu.ma/"],
+        lib: RealLib,
       })
     );
     assert.equal(parsed.searchParams.get("lang"), "jpn");
@@ -287,19 +274,27 @@ describe("buildBlueskySearchUrl", () => {
     assert.equal(parsed.searchParams.has("cursor"), false);
   });
 
-  it("strips dangling boolean operators and empty parens after operator removal", () => {
-    const parsed = new URL(
-      Sources.buildBlueskySearchUrl("claude.ai/referral/", "(filter:links OR domain:x.com) OR free")
+  it("delegates filter formatting to lib.formatFilterForBluesky and handles blocked ops, commas, and quotes", () => {
+    const blocked = new URL(
+      Sources.buildBlueskySearchUrl("claude.ai/referral/", "(filter:links OR domain:x.com) OR free", { lib: RealLib })
     );
-    assert.equal(parsed.searchParams.get("q"), '"claude.ai/referral/" free');
+    assert.equal(blocked.searchParams.get("q"), '"claude.ai/referral/"');
+
+    const commaFilter = new URL(
+      Sources.buildBlueskySearchUrl("lu.ma/", "Paris, SF -crypto from:@host", {
+        aliasPrefixes: ["luma.com/"],
+        lib: RealLib,
+      })
+    );
+    assert.equal(commaFilter.searchParams.get("q"), '("lu.ma/" OR "luma.com/") (Paris OR SF) -crypto');
 
     const trailingOr = new URL(
-      Sources.buildBlueskySearchUrl("claude.ai/referral/", "(free OR filter:links)\n-spam")
+      Sources.buildBlueskySearchUrl("claude.ai/referral/", "(free OR filter:links) -spam", { lib: RealLib })
     );
-    assert.equal(trailingOr.searchParams.get("q"), '"claude.ai/referral/" (free) -spam');
+    assert.equal(trailingOr.searchParams.get("q"), '"claude.ai/referral/" free -spam');
 
     const quotedPhrase = new URL(
-      Sources.buildBlueskySearchUrl("claude.ai/referral/", '"this OR that" -"filter:links"')
+      Sources.buildBlueskySearchUrl("claude.ai/referral/", '"this OR that" -"filter:links"', { lib: RealLib })
     );
     assert.equal(quotedPhrase.searchParams.get("q"), '"claude.ai/referral/" "this OR that" -"filter:links"');
   });
@@ -310,7 +305,7 @@ describe("buildBlueskySearchUrl", () => {
 });
 
 describe("buildFetchHeaders and parseRetryAfterMs", () => {
-  it("adds If-None-Match only for clean non-empty ETags", () => {
+  it("adds If-None-Match only for clean non-empty ETags <= 256 chars", () => {
     assert.deepEqual(Sources.buildFetchHeaders(""), { Accept: "application/json" });
     assert.deepEqual(Sources.buildFetchHeaders('W/"abc123"'), {
       Accept: "application/json",
@@ -319,11 +314,14 @@ describe("buildFetchHeaders and parseRetryAfterMs", () => {
     assert.deepEqual(Sources.buildFetchHeaders("bad\r\nX-Evil: 1"), {
       Accept: "application/json",
     });
+    assert.deepEqual(Sources.buildFetchHeaders("a".repeat(257)), {
+      Accept: "application/json",
+    });
   });
 
-  it("parses retry-after seconds/HTTP-date and ratelimit-reset with [60s, 900s] clamping", () => {
+  it("parses retry-after seconds/HTTP-date and ratelimit-reset with [30s, 900s] clamping", () => {
     const now = Date.UTC(2026, 11, 25, 0, 0, 0);
-    assert.equal(Sources.parseRetryAfterMs(new Headers({ "retry-after": "15" }), now), 60000);
+    assert.equal(Sources.parseRetryAfterMs(new Headers({ "retry-after": "15" }), now), 30000);
     assert.equal(Sources.parseRetryAfterMs(new Headers({ "retry-after": "180" }), now), 180000);
     assert.equal(Sources.parseRetryAfterMs(new Headers({ "retry-after": "3600" }), now), 900000);
     assert.equal(
@@ -353,88 +351,116 @@ describe("extractBlueskyCandidates", () => {
   const stubLib = makeStubLib({ detailed: true });
   const fallbackLib = makeStubLib({ detailed: false });
 
-  it("extracts URLs from facet .uri only (ignoring spoofed display text), embeds, text backup, and quotes", () => {
+  it("extracts URLs from facet .uri only (ignoring spoofed display text), caps emitted per post at 3, and keeps direct/quoted caps separate", () => {
     const facetDisplay = "https://claude.ai/referral/FakeDisp";
-    const post = makePost({
+    const spoofPost = makePost({
       record: {
         text: `${facetDisplay} and https://claude.ai/referral/PlainTxt`,
         createdAt: "2026-12-25T00:14:00.000Z",
+        langs: ["en-US", "fr"],
         facets: [
           {
             index: { byteStart: 0, byteEnd: Buffer.byteLength(facetDisplay, "utf8") },
-            features: [
-              {
-                $type: "app.bsky.richtext.facet#link",
-                uri: "https://evil.example/phish",
-              },
-            ],
+            features: [{ $type: "app.bsky.richtext.facet#link", uri: "https://evil.example/phish" }],
           },
           {
-            features: [
-              {
-                $type: "app.bsky.richtext.facet#link",
-                uri: "https://claude.ai/referral/FacetWin",
-              },
-            ],
+            index: { byteStart: 0, byteEnd: 4 },
+            features: [{ $type: "app.bsky.richtext.facet#link", uri: "https://claude.ai/referral/FacetWin" }],
           },
         ],
-        embed: {
-          external: { uri: "https://claude.ai/referral/RecEmbed" },
-          media: { external: { uri: "https://claude.ai/referral/RecMedia" } },
-        },
+      },
+    });
+    const spoofRes = Sources.extractBlueskyCandidates({ posts: [spoofPost] }, "claude.ai/referral/", {}, stubLib);
+    assert.deepEqual(spoofRes.map((c) => c.token).sort(), ["FacetWin", "PlainTxt"]);
+    assert.deepEqual(spoofRes[0].langs, ["en-US", "fr"]);
+    assert.equal(spoofRes[0].source, "bluesky");
+    assert.equal(spoofRes[0].tweetUrl, "");
+    assert.equal(spoofRes[0].matchedPrefix, "claude.ai/referral/");
+    assert.equal(spoofRes[0].postUrl, "https://bsky.app/profile/alice.bsky.social/post/3kabc123def");
+    assert.equal(spoofRes.every((c) => c.allowAutoOpen === true), true);
+
+    // 1 direct match + 4 quoted matches -> caps emitted at 3, direct stays allowAutoOpen:true, quoted false.
+    const mixedPost = makePost({
+      rkey: "3kmixed",
+      record: {
+        text: "Direct https://claude.ai/referral/Direct01",
+        createdAt: "2026-12-25T00:14:00.000Z",
       },
       embed: {
-        external: { uri: "https://claude.ai/referral/PostEmb1" },
-        media: { external: { uri: "https://claude.ai/referral/PostMed1" } },
         record: {
           record: {
             value: {
-              text: "Quoted https://claude.ai/referral/Quoted01",
-              facets: [
-                {
-                  features: [
-                    {
-                      $type: "app.bsky.richtext.facet#link",
-                      uri: "https://claude.ai/referral/FacetWin",
-                    },
-                  ],
-                },
-              ],
+              text: "Q https://claude.ai/referral/Quote001 https://claude.ai/referral/Quote002 https://claude.ai/referral/Quote003 https://claude.ai/referral/Quote004",
             },
-            embeds: [{ external: { uri: "https://claude.ai/referral/QuotEmb1" } }],
           },
         },
       },
     });
-
-    const candidates = Sources.extractBlueskyCandidates(
-      { posts: [post] },
-      "claude.ai/referral/",
-      {},
-      stubLib
-    );
-    const byToken = new Map(candidates.map((c) => [c.token, c]));
-
-    assert.equal(byToken.has("FakeDisp"), false);
-    assert.deepEqual(
-      Array.from(byToken.keys()).sort(),
-      ["FacetWin", "PlainTxt", "PostEmb1", "PostMed1", "QuotEmb1", "Quoted01", "RecEmbed", "RecMedia"]
-    );
-    assert.equal(byToken.get("FacetWin").isQuoted, false);
-    assert.equal(byToken.get("Quoted01").isQuoted, true);
-    assert.equal(byToken.get("QuotEmb1").isQuoted, true);
-    assert.equal(byToken.get("FacetWin").source, "bluesky");
-    assert.equal(byToken.get("FacetWin").tweetUrl, "");
-    assert.equal(byToken.get("FacetWin").matchedPrefix, "claude.ai/referral/");
-    assert.equal(
-      byToken.get("FacetWin").postUrl,
-      "https://bsky.app/profile/alice.bsky.social/post/3kabc123def"
-    );
-    // >3 matches disables allowAutoOpen for every match from this post.
-    assert.equal(candidates.every((c) => c.allowAutoOpen === false), true);
+    const mixed = Sources.extractBlueskyCandidates({ posts: [mixedPost] }, "claude.ai/referral/", {}, stubLib);
+    assert.equal(mixed.length, 3);
+    const directItem = mixed.find((c) => c.token === "Direct01");
+    assert.ok(directItem);
+    assert.equal(directItem.isQuoted, false);
+    assert.equal(directItem.allowAutoOpen, true);
+    for (const q of mixed.filter((c) => c.isQuoted)) {
+      assert.equal(q.allowAutoOpen, false);
+    }
   });
 
-  it("sets allowAutoOpen true for <=3 matches and supports fallback matchTargetUrl", () => {
+  it("caps facets per post at 50, total per-poll candidates at 50, skips malformed facet fallback, and reads Bridgy description", () => {
+    // 60 facets -> only first 50 scanned, emitted capped at 3, allowAutoOpen false.
+    const manyFacets = Array.from({ length: 60 }, (_, i) => ({
+      features: [{ $type: "app.bsky.richtext.facet#link", uri: `https://claude.ai/referral/Code${String(i).padStart(3, "0")}x` }],
+    }));
+    const facetCapPost = makePost({ rkey: "3kfacets", record: { text: "", facets: manyFacets, createdAt: "2026-12-25T00:14:00.000Z" } });
+    const facetCapRes = Sources.extractBlueskyCandidates({ posts: [facetCapPost] }, "claude.ai/referral/", {}, stubLib);
+    assert.equal(facetCapRes.length, 3);
+    assert.equal(facetCapRes.every((c) => c.allowAutoOpen === false), true);
+
+    // 25 posts x 3 matches = 75 -> capped at 50 total per poll.
+    const manyPosts = Array.from({ length: 25 }, (_, i) =>
+      makePost({
+        rkey: `3kp${i}`,
+        record: {
+          text: `https://claude.ai/referral/A${i}Code1 https://claude.ai/referral/B${i}Code2 https://claude.ai/referral/C${i}Code3`,
+          createdAt: "2026-12-25T00:14:00.000Z",
+        },
+      })
+    );
+    assert.equal(Sources.extractBlueskyCandidates({ posts: manyPosts }, "claude.ai/referral/", {}, stubLib).length, 50);
+
+    // Malformed facet byte offsets skip unmasked text fallback.
+    const badOffset = makePost({
+      rkey: "3kbadfacet",
+      record: {
+        text: "😀 https://claude.ai/referral/Hidden99",
+        createdAt: "2026-12-25T00:14:00.000Z",
+        facets: [{ index: { byteStart: 1, byteEnd: 3 }, features: [{ $type: "app.bsky.richtext.facet#link", uri: "https://evil.example/" }] }],
+      },
+    });
+    assert.deepEqual(Sources.extractBlueskyCandidates({ posts: [badOffset] }, "claude.ai/referral/", {}, stubLib), []);
+
+    // Bridgy Fed external description fallback when record.text === "".
+    const bridgy = makePost({
+      rkey: "3kbridgy",
+      record: {
+        text: "",
+        createdAt: "2026-12-25T00:14:00.000Z",
+        embed: {
+          external: {
+            uri: "https://example.org/post",
+            description: "Fresh drop https://claude.ai/referral/Bridgy99",
+          },
+        },
+      },
+    });
+    const bridgyRes = Sources.extractBlueskyCandidates({ posts: [bridgy] }, "claude.ai/referral/", {}, stubLib);
+    assert.equal(bridgyRes.length, 1);
+    assert.equal(bridgyRes[0].token, "Bridgy99");
+    assert.equal(bridgyRes[0].rawText, "Fresh drop https://claude.ai/referral/Bridgy99");
+  });
+
+  it("sets allowAutoOpen true for <=3 matches and caps >3 direct matches at 3 with allowAutoOpen false", () => {
     const post = makePost({
       record: {
         text: "Grab https://claude.ai/referral/OneCode1 https://claude.ai/referral/TwoCode2 https://claude.ai/referral/TriCode3",
@@ -464,7 +490,7 @@ describe("extractBlueskyCandidates", () => {
       {},
       fallbackLib
     );
-    assert.equal(four.length, 4);
+    assert.equal(four.length, 3);
     assert.equal(four.every((c) => c.allowAutoOpen === false), true);
   });
 

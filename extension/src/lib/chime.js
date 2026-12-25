@@ -7,6 +7,7 @@
 })(typeof globalThis !== "undefined" ? globalThis : this, function () {
   "use strict";
 
+  const RESUME_TIMEOUT_MS = 1000;
   let audioCtx = null;
 
   function getAudioContext() {
@@ -23,16 +24,27 @@
     return audioCtx;
   }
 
+  async function resumeWithTimeout(ctx) {
+    let timer = null;
+    try {
+      return await Promise.race([
+        Promise.resolve(ctx.resume()).then(() => true, () => false),
+        new Promise((resolve) => {
+          timer = setTimeout(() => resolve(false), RESUME_TIMEOUT_MS);
+        }),
+      ]);
+    } finally {
+      if (timer !== null) clearTimeout(timer);
+    }
+  }
+
   async function playChime() {
     const ctx = getAudioContext();
     if (!ctx) return false;
 
     if (ctx.state === "suspended") {
-      try {
-        await ctx.resume();
-      } catch {
-        return false;
-      }
+      const resumed = await resumeWithTimeout(ctx);
+      if (!resumed) return false;
     }
 
     if (ctx.state === "closed") {
@@ -52,14 +64,13 @@
         const osc = ctx.createOscillator();
         const harm = ctx.createOscillator();
         const env = ctx.createGain();
+        const harmGain = ctx.createGain();
 
         osc.type = "triangle";
         osc.frequency.setValueAtTime(n.freq, now + n.start);
 
         harm.type = "sine";
         harm.frequency.setValueAtTime(n.freq * 2, now + n.start);
-
-        const harmGain = ctx.createGain();
         harmGain.gain.setValueAtTime(0.18, now + n.start);
 
         env.gain.setValueAtTime(0.0001, now + n.start);

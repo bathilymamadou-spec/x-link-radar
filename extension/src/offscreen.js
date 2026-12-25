@@ -1,7 +1,7 @@
 "use strict";
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-  if (!sender || !chrome.runtime.id || sender.id !== chrome.runtime.id) {
+  if (!sender || !chrome.runtime.id || sender.id !== chrome.runtime.id || sender.tab) {
     return false;
   }
   if (msg && msg.type === "PLAY_CHIME") {

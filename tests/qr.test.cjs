@@ -463,8 +463,19 @@ describe("qr.js — ISO/IEC 18004 encoder", () => {
       "https://example.com/\u202eabc",
       "https://example.com/\u200babc",
       "https://example.com/\u0000abc",
+      "https://example.com/\u00a0abc",
+      "https://example.com/\u00adabc",
+      "https://example.com/\u034fabc",
+      "https://example.com/\u2060abc",
+      "https://example.com/\ud83dabc",
       "https://example.com/\nabc",
       "https://example.com/has space",
+      "https://example.com/a\\b",
+      "https://example.com:443/a",
+      "https://localhost/a",
+      "https://printer.local/a",
+      "https://127.0.0.1/a",
+      "https://[::1]/a",
       " https://example.com/padded",
       "https://example.com/ok\u007f",
       "not a url",
@@ -602,6 +613,26 @@ describe("chime.js — shared AudioContext chime", () => {
       globalThis._restoreAudio();
       delete globalThis._restoreAudio;
     }
+
+    // Hanging resume() times out after ~1000ms and returns false.
+    const hangCtx = {
+      state: "suspended",
+      currentTime: 0,
+      destination: {},
+      resume: () => new Promise(() => {}),
+      createOscillator() { throw new Error("should not create"); },
+      createGain() { throw new Error("should not create"); },
+    };
+    const chimeHang = loadFreshChime(function HangingAudio() { return hangCtx; });
+    try {
+      const start = Date.now();
+      assert.equal(await chimeHang.playChime(), false);
+      const elapsed = Date.now() - start;
+      assert.ok(elapsed >= 900 && elapsed < 2500, `expected ~1000ms timeout, got ${elapsed}ms`);
+    } finally {
+      globalThis._restoreAudio();
+      delete globalThis._restoreAudio;
+    }
   });
 
   it("recreates AudioContext when previous context is closed", async () => {
@@ -687,6 +718,7 @@ describe("offscreen.js — sender verification and chime delegation", () => {
     assert.equal(listener({ type: "PLAY_CHIME" }, null, send), false);
     assert.equal(listener({ type: "PLAY_CHIME" }, undefined, send), false);
     assert.equal(listener({ type: "PLAY_CHIME" }, { id: "other-ext" }, send), false);
+    assert.equal(listener({ type: "PLAY_CHIME" }, { id: "ext-id-123", tab: { id: 1 } }, send), false);
     assert.equal(listener({ type: "PLAY_CHIME" }, {}, send), false);
     assert.equal(calls, 0);
     assert.equal(responses.length, 0);

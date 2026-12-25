@@ -1,78 +1,32 @@
 (function (root, factory) {
   const api = factory();
-  if (typeof module === "object" && module.exports) {
-    module.exports = api;
-  }
+  if (typeof module === "object" && module.exports) module.exports = api;
   root.XLinkRadarLib = api;
 })(typeof globalThis !== "undefined" ? globalThis : this, function () {
   "use strict";
 
   const LUMA_RESERVED_TOKENS = new Set([
-    "discover",
-    "create",
-    "signin",
-    "pricing",
-    "about",
-    "help",
-    "home",
-    "events",
-    "calendar",
-    "explore",
-    "user",
-    "ios",
-    "android",
-    "blog",
-    "terms",
-    "privacy",
-    "login",
-    "signup",
-    "pro",
-    "api",
+    "discover", "create", "signin", "pricing", "about", "help", "home", "events",
+    "calendar", "explore", "user", "ios", "android", "blog", "terms", "privacy",
+    "login", "signup", "pro", "api", "settings", "account", "profile", "manage",
+    "host", "event", "embed", "dashboard", "invite", "support", "careers", "legal", "status",
   ]);
 
   const PRESETS = Object.freeze([
-    Object.freeze({
-      id: "testflight",
-      label: "TestFlight",
-      prefix: "testflight.apple.com/join/",
-      subtitle: "iOS & macOS betas",
-      filterHint: "camera, AI, macOS",
-    }),
-    Object.freeze({
-      id: "claude",
-      label: "Claude Pass",
-      prefix: "claude.ai/referral/",
-      subtitle: "7-day Pro trials",
-    }),
+    Object.freeze({ id: "claude", label: "Claude Pass", prefix: "claude.ai/referral/", subtitle: "7-day Pro trials" }),
+    Object.freeze({ id: "testflight", label: "TestFlight", prefix: "testflight.apple.com/join/", subtitle: "iOS & macOS betas" }),
     Object.freeze({
       id: "luma",
       label: "Luma Events",
       prefix: "lu.ma/",
       aliases: Object.freeze(["luma.com/"]),
       subtitle: "Events & demos",
-      filterHint: "Paris, SF, AI",
       minTokenLen: 3,
       reservedTokens: LUMA_RESERVED_TOKENS,
     }),
-    Object.freeze({
-      id: "forms",
-      label: "Google Forms",
-      prefix: "docs.google.com/forms/d/e/",
-      subtitle: "Waitlists & signups",
-      filterHint: "beta, study, grant",
-      suffix: "/viewform",
-      maxTokenLen: 256,
-    }),
-    Object.freeze({
-      id: "partiful",
-      label: "Partiful",
-      prefix: "partiful.com/e/",
-      subtitle: "RSVPs & meetups",
-      filterHint: "NYC, from:@host",
-    }),
   ]);
 
-  const DEFAULT_TARGET_PREFIX = "testflight.apple.com/join/";
+  const DEFAULT_TARGET_PREFIX = "claude.ai/referral/";
   const MIN_INTERVAL_SEC = 20;
 
   const DEFAULT_SETTINGS = Object.freeze({
@@ -89,189 +43,48 @@
     notificationsEnabled: true,
     ignoreQuoted: false,
     sources: Object.freeze({ x: true, bluesky: false }),
-    savedRadars: Object.freeze([]),
   });
 
   const PLACEHOLDER_TOKENS = new Set([
-    "example",
-    "yourcode",
-    "placeholder",
-    "referral",
-    "invite",
-    "link",
-    "code",
-    "testcode",
-    "abcdefgh",
-    "username",
-    "yourlink",
-    "api",
-    "app",
-    "faq",
-    "help",
-    "docs",
-    "blog",
-    "news",
-    "home",
-    "join",
-    "team",
-    "auth",
-    "login",
-    "logout",
-    "admin",
-    "null",
-    "none",
-    "true",
-    "false",
-    "undefined",
-    "test",
-    "demo",
-    "beta",
+    "example", "yourcode", "placeholder", "referral", "invite", "link", "code", "testcode",
+    "abcdefgh", "username", "yourlink", "api", "faq", "help", "blog", "home", "auth",
+    "login", "logout", "admin", "null", "none", "true", "false", "undefined", "test",
+  ]);
+
+  const GENERIC_PATH_WORDS = new Set([
+    ...PLACEHOLDER_TOKENS, ...LUMA_RESERVED_TOKENS,
+    "invites", "referrals", "join", "redeem", "contact", "download", "share", "claim",
+    "start", "open", "docs", "team", "news", "app", "demo", "beta", "users", "pages",
+    "page", "info", "more", "feed", "search", "watch", "play", "read", "list", "form",
+    "forms", "survey", "waitlist",
   ]);
 
   const STOPWORDS_3 = new Set([
-    "the",
-    "for",
-    "and",
-    "new",
-    "get",
-    "app",
-    "api",
-    "faq",
-    "pro",
-    "all",
-    "dev",
-    "www",
-    "org",
-    "com",
-    "net",
-    "pdf",
-    "jpg",
-    "png",
-    "zip",
-    "use",
-    "try",
-    "see",
-    "buy",
-    "ios",
-    "mac",
-    "win",
-    "web",
-    "bot",
-    "url",
-    "ref",
-    "doc",
-    "git",
-    "hub",
-    "key",
-    "src",
-    "err",
-    "tmp",
-    "old",
-    "now",
-    "vip",
-    "pay",
-    "log",
-    "run",
-    "set",
-    "add",
-    "del",
-    "via",
-    "per",
-    "etc",
+    "the", "for", "and", "new", "get", "app", "api", "faq", "pro", "all", "dev", "www",
+    "org", "com", "net", "pdf", "jpg", "png", "zip", "use", "try", "see", "buy", "ios",
+    "mac", "win", "web", "bot", "url", "ref", "doc", "git", "hub", "key", "src", "err",
+    "tmp", "old", "now", "vip", "pay", "log", "run", "set", "add", "del", "via", "per", "etc",
   ]);
 
-  // These hide the real destination, so auto-opening them would never be safe.
   const LINK_SHORTENERS = new Set([
-    "t.co",
-    "bit.ly",
-    "tinyurl.com",
-    "goo.gl",
-    "is.gd",
-    "ow.ly",
-    "buff.ly",
-    "cutt.ly",
-    "rebrand.ly",
-    "lnkd.in",
-    "rb.gy",
-    "t.ly",
-    "shorturl.at",
-    "tiny.cc",
-    "dub.sh",
-    "dlvr.it",
-    "l.facebook.com",
-  ]);
-
-  const TRACKING_PARAM_RE = /^utm(?:_[a-z0-9_]+)?$/i;
-  const TRACKING_PARAMS = new Set([
-    "fbclid",
-    "gclid",
-    "gbraid",
-    "wbraid",
-    "dclid",
-    "msclkid",
-    "yclid",
-    "twclid",
-    "mc_cid",
-    "mc_eid",
-    "igshid",
-    "igsh",
-    "ref",
-    "ref_src",
-    "ref_url",
-    "si",
-    "spm",
-    "mkt_tok",
-    "_hsenc",
-    "_hsmi",
-    "vero_id",
-    "source",
-    "via",
-    "feature",
-    "share",
-  ]);
-
-  const MEANINGFUL_QUERY_PARAMS = new Set([
-    "sig",
-    "signature",
-    "pwd",
-    "passcode",
-    "tk",
-    "token",
-    "secret",
-    "hmac",
-    "exp",
-    "expires",
-    "auth",
-    "ticket",
-    "invite",
-    "code",
+    "t.co", "bit.ly", "tinyurl.com", "goo.gl", "is.gd", "ow.ly", "buff.ly", "cutt.ly",
+    "rebrand.ly", "lnkd.in", "rb.gy", "t.ly", "shorturl.at", "tiny.cc", "dub.sh",
+    "dlvr.it", "l.facebook.com", "forms.gle", "amzn.to", "youtu.be", "x.co", "luma.link",
   ]);
 
   const REDIRECT_PARAM_RE = /^(?:redirect|return|dest)/i;
   const REDIRECT_PARAMS = new Set([
-    "next",
-    "url",
-    "goto",
-    "continue",
-    "dest",
-    "target",
-    "callback",
-    "to",
-    "r",
-    "u",
-    "link",
-    "forward",
-    "out",
+    "next", "url", "goto", "continue", "dest", "target", "callback", "to", "r", "u", "link", "forward", "out",
   ]);
-
-  const DANGEROUS_PARAM_VALUE_RE = /(?::\/\/|^\/\/|javascript:|data:)/i;
-  const BLOCKED_HOST_SUFFIX_RE =
-    /\.(?:localhost|local|internal|arpa|home\.arpa)$/i;
+  const DANGEROUS_PARAM_VALUE_RE = /^\s*\/\/|(?:^|\s)[a-z][a-z0-9+.-]*:|:\/\//i;
+  const BLOCKED_HOST_SUFFIX_RE = /\.(?:localhost|local|internal|arpa|home\.arpa)$/i;
+  const IPV4_OR_INT_HOST_RE = /^\d+(?:\.\d+){0,3}$|^0x[0-9a-f]+$/i;
   const ENCODED_TRAVERSAL_RE = /%(?:2e|2f|5c)/i;
+  const DOT_SEGMENT_RE = /(?:^|\/)\.(?:\/|$)/;
+  // C0/DEL/C1, NBSP, soft hyphen, CGJ, bidi marks/overrides/isolates, zero-width chars, BOM, lone surrogates.
   const CONTROL_OR_INVISIBLE_RE =
-    /[\u0000-\u001F\u007F-\u009F\u061C\u200B-\u200D\u200E\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF\u00AD\u034F]/;
-  const STRIP_INVISIBLE_RE =
-    /[\u0000-\u001F\u007F-\u009F\u061C\u200B-\u200D\u200E\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF\u00AD\u034F]/g;
+    /[\u0000-\u001F\u007F-\u00A0\u00AD\u034F\u061C\u200B-\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+  const STRIP_INVISIBLE_RE = new RegExp(CONTROL_OR_INVISIBLE_RE.source, "g");
 
   const MAX_URL_LEN = 2048;
   const MAX_CANONICAL_URL_LEN = 1024;
@@ -288,70 +101,31 @@
   const MAX_SNIPPET_INPUT_LEN = 4000;
 
   const SEGMENT_RE = /^[A-Za-z0-9_-]+$/;
-  // Stops "evilclaude.ai/..." or "evil.com/claude.ai/..." from matching mid-URL.
   const LEFT_BOUNDARY = "(?<![A-Za-z0-9._/@=&?#%-])";
   const REPEATED_CHAR_RE = /^(.)\1+$/i;
   const TRAILING_PUNCT = ".,)]!?\"';:}`";
 
   const BLOCKED_FILTER_OPERATORS = new Set([
-    "since",
-    "until",
-    "since_time",
-    "until_time",
-    "since_id",
-    "max_id",
-    "within_time",
-    "url",
-    "domain",
-    "site",
-    "near",
-    "within",
-    "geocode",
-    "http",
-    "https",
+    "since", "until", "since_time", "until_time", "since_id", "max_id", "within_time",
+    "url", "domain", "site", "near", "within", "geocode", "http", "https",
   ]);
-
   const SAFE_FILTER_FLAGS = new Set([
-    "replies",
-    "retweets",
-    "nativeretweets",
-    "quote",
-    "links",
-    "media",
-    "images",
-    "videos",
-    "verified",
-    "blue_verified",
-    "news",
-    "spaces",
+    "replies", "retweets", "nativeretweets", "quote", "links", "media",
+    "images", "videos", "verified", "blue_verified", "news", "spaces",
   ]);
-
-  const COUNT_OPERATORS = new Set([
-    "min_faves",
-    "min_retweets",
-    "min_replies",
-  ]);
-
+  const COUNT_OPERATORS = new Set(["min_faves", "min_retweets", "min_replies"]);
   const HANDLE_RE = /^[A-Za-z0-9_]{1,15}$/;
   const LANG_RE = /^[a-z]{2,3}$/i;
   const ALLOWED_SEARCH_PARAMS = new Set(["q", "src", "f"]);
   const ALLOWED_SEARCH_SRC = new Set([
-    "typed_query",
-    "recent_search_click",
-    "spelling_expansion_revert_click",
-    "hashtag_click",
+    "typed_query", "recent_search_click", "spelling_expansion_revert_click", "hashtag_click",
   ]);
+  const SEARCH_HOSTS = new Set(["x.com", "twitter.com"]);
+  const TWEET_URL_RE =
+    /^https:\/\/(?:x|twitter)\.com\/(?:([A-Za-z0-9_]{1,15})|i\/web)\/status\/(\d{1,20})$/;
+  const HTML_ENTITIES = Object.freeze({ amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " });
 
-  const HTML_ENTITIES = Object.freeze({
-    amp: "&",
-    lt: "<",
-    gt: ">",
-    quot: '"',
-    apos: "'",
-    nbsp: " ",
-  });
-
-  // 13-locale anchored live-pill patterns (EN, FR, ES, PT, DE, IT, JA, KO, ZH, AR, RU, TR, NL).
+  // 13-locale X UI patterns (EN, FR, ES, PT, DE, IT, JA, KO, ZH, AR, RU, TR, NL).
   const SHOW_NEW_POSTS_RES = [
     /^(?:Show|See)\s+(?:\d+(?:[.,\s\u00a0\u202f]\d{3})*\s+(?:new\s+)?|new\s+)(?:post|posts|tweet|tweets|results?)\s*$/iu,
     /^(?:Afficher|Voir)\s+(?:\d+(?:[.,\s\u00a0\u202f]\d{3})*\s+(?:nouveau(?:x)?\s+)?|(?:de\s+|les\s+)?nouveau(?:x)?\s+)(?:post|posts|tweet|tweets|r[ée]sultats?)\s*$/iu,
@@ -367,8 +141,6 @@
     /^(?:\d+(?:[.,\s\u00a0\u202f]\d{3})*\s+(?:yeni\s+)?|yeni\s+)(?:gönderi|gonderi|tweet|sonu[çc])(?:yi|leri|ları|i|u)?\s+(?:göster|goster|gör|gor)\s*$/iu,
     /^(?:Toon|Bekijk)\s+(?:\d+(?:[.,\s\u00a0\u202f]\d{3})*\s+(?:nieuwe\s+)?|nieuwe\s+)(?:posts?|berichten|tweets?|resultaten)\s*$/iu,
   ];
-
-  // 13-locale X error / rate-limit patterns.
   const X_ERROR_TEXT_RES = [
     /something went wrong\.?\s*try reloading|rate limit exceeded/i,
     /une erreur s['’]est produite|essayez de recharger|limite de taux d[ée]pass[ée]e|limite atteinte/i,
@@ -384,8 +156,6 @@
     /bir şeyler ters gitti|yeniden yüklemeyi dene|(?:istek|hız) sınırı aşıldı/i,
     /er is iets misgegaan\.?\s*probeer opnieuw te laden|limiet overschreden/i,
   ];
-
-  // 13-locale X login / sign-in wall patterns.
   const X_LOGIN_WALL_RES = [
     /sign in to x|log in to x|don['’]t miss what['’]s happening/i,
     /connectez-vous [àa] x|se connecter [àa] x|ne manquez pas ce qui se passe/i,
@@ -401,221 +171,136 @@
     /x['’]e giriş yap|olup bitenleri kaçırma/i,
     /log in bij x|inloggen bij x|mis niet wat er gebeurt/i,
   ];
+  const NO_RESULTS_RE =
+    /(?:\bno results for\b|\baucun r[ée]sultat pour\b|\bno hay resultados para\b|\bnenhum resultado para\b|\bkeine ergebnisse f[üu]r\b|\bnessun risultato per\b|一致する結果はありません|검색\s*결과가\s*없습니다|没有找到|找不到相關結果|لا توجد نتائج لـ|ничего не найдено|sonu[çc] bulunamad[ıi]|geen resultaten voor)/i;
 
-  const TWEET_URL_RE =
-    /^https:\/\/(?:x|twitter)\.com\/(?:([A-Za-z0-9_]{1,15})|i\/web)\/status\/(\d{1,20})$/;
-
-  const SEARCH_HOSTS = new Set(["x.com", "twitter.com"]);
-
-  function escapeRegex(str) {
-    return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  }
-
+  const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const isRedirectParamName = (k) => REDIRECT_PARAMS.has(k) || REDIRECT_PARAM_RE.test(k);
+  const isBlockedHost = (host) => {
+    const h = String(host || "").toLowerCase();
+    return !h || h === "localhost" || BLOCKED_HOST_SUFFIX_RE.test(h) || h.startsWith("[") || h.includes(":") || IPV4_OR_INT_HOST_RE.test(h);
+  };
   function isShortenerOrRedirector(host, path = "/") {
     const h = String(host || "").toLowerCase().replace(/^www\./, "");
-    if (LINK_SHORTENERS.has(h)) return true;
-    if (
-      h === "safelinks.protection.outlook.com" ||
-      h.endsWith(".safelinks.protection.outlook.com")
-    ) {
+    if (LINK_SHORTENERS.has(h) || h === "safelinks.protection.outlook.com" || h.endsWith(".safelinks.protection.outlook.com")) {
       return true;
     }
     const p = String(path || "/").toLowerCase();
-    if (h === "google.com" && (p === "/url" || p.startsWith("/url/"))) return true;
-    if (h === "youtube.com" && (p === "/redirect" || p.startsWith("/redirect/"))) {
-      return true;
-    }
-    return false;
-  }
-
-  function isBlockedHost(host) {
-    const h = String(host || "").toLowerCase();
-    if (!h) return true;
-    if (h === "localhost" || BLOCKED_HOST_SUFFIX_RE.test(h)) return true;
-    return false;
+    return (h === "google.com" && (p === "/url" || p.startsWith("/url/"))) || (h === "youtube.com" && (p === "/redirect" || p.startsWith("/redirect/")));
   }
 
   function cleanTargetPrefix(raw) {
-    if (typeof raw !== "string") return "";
-    if (CONTROL_OR_INVISIBLE_RE.test(raw)) return "";
-    const trimmed = raw
-      .trim()
-      .replace(/^https?:\/\//i, "")
-      .replace(/^www\./i, "");
-    if (!trimmed || /\s/.test(trimmed)) return "";
-    if (
-      trimmed.includes("\\") ||
-      ENCODED_TRAVERSAL_RE.test(trimmed) ||
-      trimmed.includes("..")
-    ) {
-      return "";
-    }
-
+    if (typeof raw !== "string" || CONTROL_OR_INVISIBLE_RE.test(raw)) return "";
+    const trimmed = raw.trim().replace(/^https?:\/\//i, "").replace(/^www\./i, "");
+    if (!trimmed || /\s/.test(trimmed) || trimmed.includes("\\") || ENCODED_TRAVERSAL_RE.test(trimmed) || trimmed.includes("..")) return "";
     const sepMatch = trimmed.match(/[/?#]/);
     const host = (sepMatch ? trimmed.slice(0, sepMatch.index) : trimmed).toLowerCase();
-    if (!/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(host) || !/\.[a-z]{2,}$/i.test(host)) {
-      return "";
-    }
-    if (isBlockedHost(host)) return "";
-
-    let rest = sepMatch ? trimmed.slice(sepMatch.index) : "";
-    rest = rest.split("#")[0];
-    const pathOnly = rest.split("?")[0] || "/";
-    if (isShortenerOrRedirector(host, pathOnly)) return "";
+    if (!/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(host) || !/\.[a-z]{2,}$/i.test(host) || isBlockedHost(host)) return "";
+    const rest = (sepMatch ? trimmed.slice(sepMatch.index) : "").split("#")[0];
+    const qIdx = rest.indexOf("?");
+    const pathOnly = (qIdx === -1 ? rest : rest.slice(0, qIdx)) || "/";
+    if (DOT_SEGMENT_RE.test(pathOnly) || isShortenerOrRedirector(host, pathOnly)) return "";
     if (!rest) return host + "/";
     if (!rest.startsWith("/") && !rest.startsWith("?")) return "";
+    const lowerPath = pathOnly.toLowerCase();
+    return qIdx === -1 ? host + (lowerPath.endsWith("/") ? lowerPath : `${lowerPath}/`) : host + lowerPath + rest.slice(qIdx);
+  }
 
-    if (!rest.includes("?") && !rest.includes("=") && !rest.endsWith("/")) {
-      rest += "/";
+  function parseTargetPrefix(raw) {
+    const normalized = cleanTargetPrefix(raw);
+    if (!normalized) return null;
+    if (normalized.includes("?")) {
+      let url;
+      try { url = new URL(`https://${normalized}`); } catch { return null; }
+      const host = url.hostname.toLowerCase().replace(/^www\./, "");
+      const path = (url.pathname || "/").toLowerCase();
+      if (isBlockedHost(host) || isShortenerOrRedirector(host, path)) return null;
+      const staticParams = [];
+      const emptyParams = [];
+      for (const [k, v] of url.searchParams.entries()) {
+        if (!k) continue;
+        if (v === "") emptyParams.push(k);
+        else {
+          if (isRedirectParamName(k.toLowerCase()) || DANGEROUS_PARAM_VALUE_RE.test(v)) return null;
+          staticParams.push([k, v]);
+        }
+      }
+      const queryParam = emptyParams[emptyParams.length - 1] || "";
+      if (!queryParam) return null;
+      const qs = [...staticParams.map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`), `${encodeURIComponent(queryParam)}=`].join("&");
+      return { prefix: `${host}${path}?${qs}`, host, path, queryParam, staticParams };
     }
-    return host + rest;
+    const slashIdx = normalized.indexOf("/");
+    const host = slashIdx === -1 ? normalized : normalized.slice(0, slashIdx);
+    let path = slashIdx === -1 ? "/" : normalized.slice(slashIdx).toLowerCase();
+    if (!path.endsWith("/")) path += "/";
+    return { prefix: `${host}${path}`, host, path, queryParam: null, staticParams: [] };
   }
 
-  // Returns "" for anything the matcher could not act on, so callers never store
-  // a prefix that would silently match nothing.
-  function normalizeTargetPrefix(raw) {
-    return parseTargetPrefix(raw) ? cleanTargetPrefix(raw) : "";
-  }
+  const normalizeTargetPrefix = (raw) => {
+    const parsed = parseTargetPrefix(raw);
+    return parsed ? parsed.prefix : "";
+  };
 
   function isShortLink(raw) {
     const text = String(raw || "").trim().replace(/^https?:\/\//i, "");
     if (!text) return false;
-    const sepMatch = text.match(/[/?#]/);
-    const host = (sepMatch ? text.slice(0, sepMatch.index) : text)
-      .replace(/^www\./i, "")
-      .toLowerCase();
-    const rest = sepMatch ? text.slice(sepMatch.index) : "/";
-    const pathOnly = rest.split(/[?#]/)[0] || "/";
-    return isShortenerOrRedirector(host, pathOnly);
+    const sep = text.match(/[/?#]/);
+    const host = (sep ? text.slice(0, sep.index) : text).replace(/^www\./i, "").toLowerCase();
+    const path = (sep ? text.slice(sep.index) : "/").split(/[?#]/)[0] || "/";
+    return isShortenerOrRedirector(host, path);
   }
 
-  function looksLikeCode(text) {
-    return (
-      /^[A-Za-z0-9_-]{4,256}$/.test(text) &&
-      (/[A-Za-z].*\d|\d.*[A-Za-z]|[a-z][A-Z]/.test(text) || /^[A-Z]{6,}$/.test(text))
-    );
+  function looksLikeCode(text, allowSlug) {
+    if (!/^[A-Za-z0-9_-]{4,256}$/.test(text)) return false;
+    if (/[A-Za-z].*\d|\d.*[A-Za-z]|[a-z][A-Z]/.test(text) || /^[A-Z]{6,}$/.test(text)) return true;
+    if (!allowSlug || GENERIC_PATH_WORDS.has(text.toLowerCase())) return false;
+    return /^[a-z0-9]+(?:-[a-z0-9]+)+$/i.test(text) || /^[a-z]{5,}$/.test(text);
   }
 
-  // People paste a whole invite link, and watching for that exact one finds
-  // nothing. Returns the address without what looks like a code, or "". It is a
-  // guess that widens the search, so the user has to agree before it is used.
   function withoutCode(raw) {
     const text = String(raw).trim().split("#")[0];
-    for (const part of [text, text.split("?")[0]]) {
+    for (const candidate of [text, text.split("?")[0]]) {
+      let part = candidate.replace(/\/viewform\/?$/i, "");
+      const noProto = part.replace(/^https?:\/\//i, "");
+      // Only strip trailing slash when a parent path segment exists (keeps "site.com/AbC1234/" rejected).
+      if (part.endsWith("/") && noProto.slice(0, -1).split("/").length >= 3) part = part.slice(0, -1);
       const cut = Math.max(part.lastIndexOf("/"), part.lastIndexOf("="));
-      if (cut >= 0 && looksLikeCode(part.slice(cut + 1))) {
+      if (cut >= 0 && looksLikeCode(part.slice(cut + 1), part[cut] !== "=")) {
         return normalizeTargetPrefix(part.slice(0, cut + 1));
       }
     }
     return "";
   }
 
-  function parseTargetPrefix(raw) {
-    const normalized = cleanTargetPrefix(raw);
-    if (!normalized) return null;
-
-    const qIdx = normalized.indexOf("?");
-    if (qIdx !== -1) {
-      let url;
-      try {
-        url = new URL(`https://${normalized}`);
-      } catch {
-        return null;
-      }
-
-      const host = url.hostname.toLowerCase().replace(/^www\./, "");
-      if (isBlockedHost(host)) return null;
-      const path = url.pathname || "/";
-      if (isShortenerOrRedirector(host, path)) return null;
-      const staticParams = [];
-      const emptyParams = [];
-
-      for (const [k, v] of url.searchParams.entries()) {
-        if (!k) continue;
-        if (v === "") {
-          emptyParams.push(k);
-        } else {
-          staticParams.push([k, v]);
-        }
-      }
-
-      const queryParam =
-        emptyParams.length > 0 ? emptyParams[emptyParams.length - 1] : "";
-      if (!queryParam) return null;
-
-      const canonicalParams = staticParams
-        .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
-        .concat(`${encodeURIComponent(queryParam)}=`)
-        .join("&");
-
-      return {
-        prefix: `${host}${path}?${canonicalParams}`,
-        host,
-        path,
-        queryParam,
-        staticParams,
-      };
-    }
-
-    const slashIdx = normalized.indexOf("/");
-    const host = slashIdx === -1 ? normalized : normalized.slice(0, slashIdx);
-    let path = slashIdx === -1 ? "/" : normalized.slice(slashIdx);
-    if (!path.endsWith("/")) path += "/";
-    return {
-      prefix: `${host}${path}`,
-      host,
-      path,
-      queryParam: null,
-      staticParams: [],
-    };
-  }
-
   function getPresetByPrefix(prefix) {
-    const normalized = normalizeTargetPrefix(prefix);
-    if (!normalized) return null;
-    for (const preset of PRESETS) {
-      if (preset.prefix === normalized) return preset;
-      if (Array.isArray(preset.aliases) && preset.aliases.includes(normalized)) {
-        return preset;
-      }
-    }
-    return null;
+    const norm = normalizeTargetPrefix(prefix);
+    return norm ? PRESETS.find((p) => p.prefix === norm || (Array.isArray(p.aliases) && p.aliases.includes(norm))) || null : null;
   }
 
   function normalizeAliases(rawList, primaryPrefix) {
-    if (!Array.isArray(rawList) || rawList.length === 0) return [];
-    const primary = parseTargetPrefix(primaryPrefix);
+    if (!Array.isArray(rawList) || !rawList.length) return [];
+    const primary = typeof primaryPrefix === "string" ? parseTargetPrefix(primaryPrefix) : primaryPrefix;
     if (!primary) return [];
-
     const out = [];
     const seen = new Set([primary.prefix]);
     for (const item of rawList) {
       if (out.length >= MAX_ALIASES) break;
       if (typeof item !== "string") continue;
-      const parsed = parseTargetPrefix(item);
-      if (!parsed) continue;
-      if (Boolean(parsed.queryParam) !== Boolean(primary.queryParam)) continue;
-      if (seen.has(parsed.prefix)) continue;
-      seen.add(parsed.prefix);
-      out.push(parsed.prefix);
+      const p = parseTargetPrefix(item);
+      if (p && Boolean(p.queryParam) === Boolean(primary.queryParam) && !seen.has(p.prefix)) {
+        seen.add(p.prefix);
+        out.push(p.prefix);
+      }
     }
     return out;
   }
 
-  function normalizeSuffix(rawSuffix) {
-    if (typeof rawSuffix !== "string") return "";
-    const trimmed = rawSuffix.trim().replace(/\/+$/, "");
-    if (!trimmed) return "";
-    if (
-      CONTROL_OR_INVISIBLE_RE.test(trimmed) ||
-      trimmed.includes("\\") ||
-      trimmed.includes("..") ||
-      ENCODED_TRAVERSAL_RE.test(trimmed) ||
-      /[?#]/.test(trimmed)
-    ) {
-      return "";
-    }
-    return trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+  function normalizeSuffix(raw) {
+    if (typeof raw !== "string") return "";
+    const t = raw.trim().replace(/\/+$/, "");
+    if (!t || CONTROL_OR_INVISIBLE_RE.test(t) || t.includes("\\") || t.includes("..") || ENCODED_TRAVERSAL_RE.test(t) || /[?#]/.test(t)) return "";
+    return t.startsWith("/") ? t : `/${t}`;
   }
 
   function normalizeParamNameList(rawList) {
@@ -625,130 +310,62 @@
     for (const item of rawList) {
       if (typeof item !== "string") continue;
       const k = item.trim().toLowerCase();
-      if (!k || k.length > MAX_QUERY_PARAM_KEY_LEN || CONTROL_OR_INVISIBLE_RE.test(k)) {
-        continue;
+      if (k && k.length <= MAX_QUERY_PARAM_KEY_LEN && !CONTROL_OR_INVISIBLE_RE.test(k) && !seen.has(k)) {
+        seen.add(k);
+        out.push(k);
       }
-      if (seen.has(k)) continue;
-      seen.add(k);
-      out.push(k);
     }
     return out;
   }
 
-  function parseTargetSpec(target, opts = {}) {
+  function parseSpecInternal(target, opts) {
     const primary = parseTargetPrefix(target);
     if (!primary) return null;
-
-    const options = opts && typeof opts === "object" ? opts : {};
-    const preset = getPresetByPrefix(primary.prefix);
-
-    const aliasPrefixes = normalizeAliases(options.aliasPrefixes, primary.prefix);
-    const prefixes = [primary.prefix, ...aliasPrefixes];
-    const hosts = [];
-    const hostSeen = new Set();
-    for (const p of prefixes) {
-      const parsed = parseTargetPrefix(p);
-      if (parsed && !hostSeen.has(parsed.host)) {
-        hostSeen.add(parsed.host);
-        hosts.push(parsed.host);
-      }
+    const o = opts && typeof opts === "object" ? opts : {};
+    const preset = PRESETS.find((p) => p.prefix === primary.prefix || (Array.isArray(p.aliases) && p.aliases.includes(primary.prefix))) || null;
+    const rawAliases = o.aliasPrefixes !== undefined ? o.aliasPrefixes : preset && preset.prefix === primary.prefix && Array.isArray(preset.aliases) ? preset.aliases : [];
+    const parsedPrefixes = [primary];
+    for (const a of normalizeAliases(rawAliases, primary)) {
+      const p = parseTargetPrefix(a);
+      if (p) parsedPrefixes.push(p);
     }
-
-    const rawMinToken =
-      options.minTokenLen !== undefined
-        ? Number(options.minTokenLen)
-        : preset && Number.isFinite(preset.minTokenLen)
-          ? preset.minTokenLen
-          : 4;
-    const minTokenLen = rawMinToken === 3 ? 3 : 4;
-
-    const rawMaxToken =
-      options.maxTokenLen !== undefined
-        ? Number(options.maxTokenLen)
-        : preset && Number.isFinite(preset.maxTokenLen)
-          ? preset.maxTokenLen
-          : MAX_TOKEN_LEN;
-    const maxTokenLen = Math.max(
-      minTokenLen,
-      Math.min(MAX_TOKEN_LEN, Math.floor(Number.isFinite(rawMaxToken) ? rawMaxToken : MAX_TOKEN_LEN))
-    );
-
-    const rawMinSeg =
-      options.minSegments !== undefined
-        ? Number(options.minSegments)
-        : preset && Number.isFinite(preset.minSegments)
-          ? preset.minSegments
-          : 1;
-    const minSegments = Math.max(
-      1,
-      Math.min(MAX_SEGMENTS, Math.floor(Number.isFinite(rawMinSeg) ? rawMinSeg : 1))
-    );
-
-    const rawMaxSeg =
-      options.maxSegments !== undefined
-        ? Number(options.maxSegments)
-        : preset && Number.isFinite(preset.maxSegments)
-          ? preset.maxSegments
-          : minSegments;
-    const maxSegments = Math.max(
-      minSegments,
-      Math.min(MAX_SEGMENTS, Math.floor(Number.isFinite(rawMaxSeg) ? rawMaxSeg : minSegments))
-    );
-
-    const suffix =
-      options.suffix !== undefined
-        ? normalizeSuffix(options.suffix)
-        : preset && preset.suffix
-          ? normalizeSuffix(preset.suffix)
-          : "";
-
+    const hosts = [...new Set(parsedPrefixes.map((p) => p.host))];
+    const clampInt = (v, fb, lo, hi) => Math.max(lo, Math.min(hi, Math.floor(Number.isFinite(Number(v)) ? Number(v) : fb)));
+    const minTokenLen = (o.minTokenLen !== undefined ? Number(o.minTokenLen) : preset?.minTokenLen) === 3 ? 3 : 4;
+    const maxTokenLen = clampInt(o.maxTokenLen !== undefined ? o.maxTokenLen : preset?.maxTokenLen, MAX_TOKEN_LEN, minTokenLen, MAX_TOKEN_LEN);
+    const minSegments = clampInt(o.minSegments !== undefined ? o.minSegments : preset?.minSegments, 1, 1, MAX_SEGMENTS);
+    const maxSegments = clampInt(o.maxSegments !== undefined ? o.maxSegments : preset?.maxSegments, minSegments, minSegments, MAX_SEGMENTS);
     const reservedTokens = new Set();
-    if (preset && preset.reservedTokens instanceof Set) {
-      for (const tok of preset.reservedTokens) {
-        if (typeof tok === "string" && tok) reservedTokens.add(tok.toLowerCase());
+    for (const src of [preset?.reservedTokens, o.reservedTokens]) {
+      if (src instanceof Set || Array.isArray(src)) {
+        for (const t of src) if (typeof t === "string" && t) reservedTokens.add(t.toLowerCase());
       }
     }
-    if (options.reservedTokens instanceof Set || Array.isArray(options.reservedTokens)) {
-      for (const tok of options.reservedTokens) {
-        if (typeof tok === "string" && tok) reservedTokens.add(tok.toLowerCase());
-      }
-    }
-
-    const keepParams = normalizeParamNameList(
-      options.keepParams !== undefined
-        ? options.keepParams
-        : preset && preset.keepParams
-    );
-    const keyParams = normalizeParamNameList(
-      options.keyParams !== undefined
-        ? options.keyParams
-        : preset && preset.keyParams
-    );
-    const stripAmbiguousParams =
-      options.stripAmbiguousParams !== undefined
-        ? Boolean(options.stripAmbiguousParams)
-        : true;
-
     return {
-      prefix: primary.prefix,
-      canonicalPrefix: primary.prefix,
-      host: primary.host,
-      path: primary.path,
-      queryParam: primary.queryParam,
-      staticParams: primary.staticParams,
-      prefixes,
-      hosts,
-      minTokenLen,
-      maxTokenLen,
-      minSegments,
-      maxSegments,
-      suffix,
-      reservedTokens,
-      keepParams,
-      keyParams,
-      stripAmbiguousParams,
+      parsedPrefixes,
+      spec: {
+        prefix: primary.prefix,
+        canonicalPrefix: primary.prefix,
+        host: primary.host,
+        path: primary.path,
+        queryParam: primary.queryParam,
+        staticParams: primary.staticParams,
+        prefixes: parsedPrefixes.map((p) => p.prefix),
+        hosts,
+        minTokenLen,
+        maxTokenLen,
+        minSegments,
+        maxSegments,
+        suffix: normalizeSuffix(o.suffix !== undefined ? o.suffix : preset?.suffix),
+        reservedTokens,
+        keepParams: normalizeParamNameList(o.keepParams !== undefined ? o.keepParams : preset?.keepParams),
+        keyParams: normalizeParamNameList(o.keyParams !== undefined ? o.keyParams : preset?.keyParams),
+        stripAmbiguousParams: o.stripAmbiguousParams !== undefined ? Boolean(o.stripAmbiguousParams) : true,
+      },
     };
   }
+
+  const parseTargetSpec = (target, opts = {}) => parseSpecInternal(target, opts)?.spec || null;
 
   function textMentionsTargetHost(text, targetPrefix, opts = {}) {
     if (typeof text !== "string" || !text) return false;
@@ -758,524 +375,280 @@
     return spec.hosts.some((h) => lower.includes(h));
   }
 
-  function isValidSegment(seg, spec, isSingleSegment, isFirstSegment) {
-    if (typeof seg !== "string" || !seg) return false;
-    if (!SEGMENT_RE.test(seg)) return false;
+  function isValidSegment(seg, spec, isSingle, isFirst) {
+    if (typeof seg !== "string" || !seg || !SEGMENT_RE.test(seg)) return false;
     const lower = seg.toLowerCase();
-
-    if (isSingleSegment) {
-      if (seg.length < spec.minTokenLen || seg.length > spec.maxTokenLen) return false;
-      if (REPEATED_CHAR_RE.test(seg)) return false;
-      if (PLACEHOLDER_TOKENS.has(lower)) return false;
-      if (seg.length === 3 && STOPWORDS_3.has(lower)) return false;
-      if (spec.reservedTokens.has(lower)) return false;
-      return true;
+    if (isSingle) {
+      return !(seg.length < spec.minTokenLen || seg.length > spec.maxTokenLen || REPEATED_CHAR_RE.test(seg) || PLACEHOLDER_TOKENS.has(lower) || (seg.length === 3 && STOPWORDS_3.has(lower)) || spec.reservedTokens.has(lower));
     }
-
-    if (seg.length >= 3 && REPEATED_CHAR_RE.test(seg)) return false;
-    if (isFirstSegment && spec.reservedTokens.has(lower)) return false;
-    return true;
+    return !(seg.length >= 3 && REPEATED_CHAR_RE.test(seg)) && !(isFirst && spec.reservedTokens.has(lower));
   }
 
   function isValidToken(token, spec) {
     if (typeof token !== "string" || !token) return false;
-    const effective = spec || {
-      minTokenLen: 4,
-      maxTokenLen: MAX_TOKEN_LEN,
-      minSegments: 1,
-      maxSegments: 1,
-      reservedTokens: new Set(),
-    };
-    const segments = token.split("/");
-    if (segments.length < effective.minSegments || segments.length > effective.maxSegments) {
-      return false;
-    }
-    if (token.length < effective.minTokenLen || token.length > effective.maxTokenLen) {
-      return false;
-    }
-    if (segments.length === 1) {
-      return isValidSegment(segments[0], effective, true, true);
-    }
+    const segs = token.split("/");
+    if (segs.length < spec.minSegments || segs.length > spec.maxSegments || token.length < spec.minTokenLen || token.length > spec.maxTokenLen) return false;
+    if (segs.length === 1) return isValidSegment(segs[0], spec, true, true);
     if (REPEATED_CHAR_RE.test(token)) return false;
     let allPlaceholders = true;
-    for (let i = 0; i < segments.length; i++) {
-      if (!isValidSegment(segments[i], effective, false, i === 0)) return false;
-      const lower = segments[i].toLowerCase();
-      if (!PLACEHOLDER_TOKENS.has(lower) && !(segments[i].length === 3 && STOPWORDS_3.has(lower))) {
-        allPlaceholders = false;
-      }
+    for (let i = 0; i < segs.length; i++) {
+      if (!isValidSegment(segs[i], spec, false, i === 0)) return false;
+      const lower = segs[i].toLowerCase();
+      if (!PLACEHOLDER_TOKENS.has(lower) && !(segs[i].length === 3 && STOPWORDS_3.has(lower))) allPlaceholders = false;
     }
     return !allPlaceholders;
   }
 
-  function isRedirectParamName(nameLower) {
-    return REDIRECT_PARAMS.has(nameLower) || REDIRECT_PARAM_RE.test(nameLower);
-  }
-
-  function isTrackingParamName(nameLower) {
-    return TRACKING_PARAM_RE.test(nameLower) || TRACKING_PARAMS.has(nameLower);
-  }
-
-  function isAllowedExtraParam(nameLower, val, spec, primaryParamLower, staticKeysLower) {
-    if (!nameLower || nameLower.length > MAX_QUERY_PARAM_KEY_LEN) return false;
-    if (typeof val !== "string" || val.length > MAX_QUERY_PARAM_VAL_LEN) return false;
-    if (CONTROL_OR_INVISIBLE_RE.test(nameLower) || CONTROL_OR_INVISIBLE_RE.test(val)) {
-      return false;
-    }
-    if (primaryParamLower && nameLower === primaryParamLower) return false;
-    if (staticKeysLower.has(nameLower)) return false;
-    if (isRedirectParamName(nameLower)) return false;
-    if (DANGEROUS_PARAM_VALUE_RE.test(val)) return false;
-
-    const explicitKeep = spec.keepParams.includes(nameLower);
-    const inKeyParams = spec.keyParams.includes(nameLower);
-    if (!explicitKeep && !inKeyParams) {
-      if (isTrackingParamName(nameLower)) return false;
-      if (spec.stripAmbiguousParams && (nameLower === "s" || nameLower === "t")) {
-        return false;
-      }
-      if (!MEANINGFUL_QUERY_PARAMS.has(nameLower)) return false;
-    } else if (spec.stripAmbiguousParams && nameLower === "s" && /^\d{1,3}$/.test(val)) {
-      return false;
-    }
-
-    return true;
-  }
+  const formatQueryEntries = (entries) => entries.map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join("&");
 
   function collectExtraParams(searchParams, spec, primaryParamName, staticParams, reservedSlots) {
+    if (!spec.keepParams.length && !spec.keyParams.length) return [];
     const primaryLower = primaryParamName ? primaryParamName.toLowerCase() : "";
-    const staticKeysLower = new Set(staticParams.map(([k]) => k.toLowerCase()));
+    const staticKeys = new Set(staticParams.map(([k]) => k.toLowerCase()));
+    const allowed = new Set([...spec.keepParams, ...spec.keyParams]);
     const kept = [];
-
     for (const [k, v] of searchParams.entries()) {
-      const nameLower = k.toLowerCase();
-      if (!isAllowedExtraParam(nameLower, v, spec, primaryLower, staticKeysLower)) {
-        continue;
-      }
+      const nl = k.toLowerCase();
+      if (!allowed.has(nl) || nl.length > MAX_QUERY_PARAM_KEY_LEN || v.length > MAX_QUERY_PARAM_VAL_LEN) continue;
+      if (CONTROL_OR_INVISIBLE_RE.test(nl) || CONTROL_OR_INVISIBLE_RE.test(v)) continue;
+      if ((primaryLower && nl === primaryLower) || staticKeys.has(nl) || isRedirectParamName(nl) || DANGEROUS_PARAM_VALUE_RE.test(v)) continue;
+      if (spec.stripAmbiguousParams && nl === "s" && /^\d{1,3}$/.test(v)) continue;
       kept.push([k, v]);
     }
-
-    kept.sort((a, b) => {
-      if (a[0] !== b[0]) return a[0] < b[0] ? -1 : 1;
-      if (a[1] !== b[1]) return a[1] < b[1] ? -1 : 1;
-      return 0;
-    });
-
-    const maxExtra = Math.max(0, MAX_QUERY_PARAMS - reservedSlots);
-    return kept.slice(0, maxExtra);
-  }
-
-  function formatQueryEntries(entries) {
-    return entries
-      .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
-      .join("&");
+    kept.sort((a, b) => (a[0] !== b[0] ? (a[0] < b[0] ? -1 : 1) : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0));
+    return kept.slice(0, Math.max(0, MAX_QUERY_PARAMS - reservedSlots));
   }
 
   function buildKeyWithOptionalParams(baseKey, extraParams, spec) {
     if (!spec.keyParams.length || !extraParams.length) return baseKey;
     const keySet = new Set(spec.keyParams);
-    const keyEntries = extraParams.filter(([k]) => keySet.has(k.toLowerCase()));
-    if (!keyEntries.length) return baseKey;
-    const sep = baseKey.includes("?") ? "&" : "?";
-    return `${baseKey}${sep}${formatQueryEntries(keyEntries)}`;
+    const entries = extraParams.filter(([k]) => keySet.has(k.toLowerCase()));
+    return entries.length ? `${baseKey}${baseKey.includes("?") ? "&" : "?"}${formatQueryEntries(entries)}` : baseKey;
   }
 
-  // ---- queryFilter tokenizer / validator / text matcher ----
+  // ---- Unified queryFilter parser / formatter / AST evaluator ----
 
-  function tokenizeQueryFilter(str) {
-    const tokens = [];
-    let i = 0;
-    const len = str.length;
+  function parseFilter(raw) {
+    const fail = (error) => ({ ok: false, value: "", error, ast: null });
+    if (raw === undefined || raw === null || raw === "") return { ok: true, value: "", error: "", ast: null };
+    if (typeof raw !== "string") return fail("Filter must be text.");
+    if (CONTROL_OR_INVISIBLE_RE.test(raw)) return fail("Filter contains unsupported control or invisible characters.");
+    const collapsed = raw.replace(/\s+/g, " ").trim();
+    if (!collapsed) return { ok: true, value: "", error: "", ast: null };
+    if (collapsed.length > MAX_FILTER_LEN) return fail(`Filter must be ${MAX_FILTER_LEN} characters or fewer.`);
 
-    while (i < len) {
-      const ch = str[i];
-      if (/\s/.test(ch)) {
-        i++;
-        continue;
-      }
-      if (ch === "(" || ch === ")") {
-        tokens.push({ type: ch, raw: ch });
-        i++;
-        continue;
-      }
-      if (ch === '"' || (ch === "-" && str[i + 1] === '"')) {
+    const items = [];
+    let termCount = 0;
+    const bump = () => ++termCount <= MAX_FILTER_TOKENS;
+
+    for (let i = 0; i < collapsed.length; ) {
+      const ch = collapsed[i];
+      if (ch === " ") { i++; continue; }
+      if (ch === "(" || ch === ")" || ch === ",") { items.push({ kind: ch, raw: ch }); i++; continue; }
+      if (ch === '"' || (ch === "-" && collapsed[i + 1] === '"')) {
         const negated = ch === "-";
         const start = negated ? i + 2 : i + 1;
         let end = start;
-        while (end < len && str[end] !== '"') end++;
-        if (end >= len) {
-          return { ok: false, error: "Unbalanced quotation mark in filter." };
-        }
-        const inner = str.slice(start, end).trim();
-        if (!inner) {
-          return { ok: false, error: "Empty quoted phrase in filter." };
-        }
-        tokens.push({
-          type: "phrase",
-          negated,
-          value: inner,
-          raw: `${negated ? "-" : ""}"${inner}"`,
-        });
+        while (end < collapsed.length && collapsed[end] !== '"') end++;
+        if (end >= collapsed.length) return fail("Unbalanced quotation mark in filter.");
+        const inner = collapsed.slice(start, end).trim();
+        if (!inner) return fail("Empty quoted phrase in filter.");
+        if (!bump()) return fail(`Filter must have ${MAX_FILTER_TOKENS} terms or fewer.`);
+        items.push({ kind: "phrase", negated, value: inner, raw: `${negated ? "-" : ""}"${inner}"` });
         i = end + 1;
         continue;
       }
-
       let end = i;
-      while (end < len && !/[\s()"]/.test(str[end])) end++;
-      if (end < len && str[end] === '"') {
-        return { ok: false, error: "Unexpected quotation mark in filter." };
-      }
-      tokens.push({ type: "word", raw: str.slice(i, end) });
+      while (end < collapsed.length && !/[ ()",]/.test(collapsed[end])) end++;
+      if (end < collapsed.length && collapsed[end] === '"') return fail("Unexpected quotation mark in filter.");
+      const word = collapsed.slice(i, end);
       i = end;
-    }
-
-    return { ok: true, tokens };
-  }
-
-  function validateAndParseFilterTokens(raw) {
-    if (raw === undefined || raw === null || raw === "") {
-      return { ok: true, value: "", error: "", ast: null };
-    }
-    if (typeof raw !== "string") {
-      return { ok: false, value: "", error: "Filter must be text.", ast: null };
-    }
-    if (CONTROL_OR_INVISIBLE_RE.test(raw)) {
-      return {
-        ok: false,
-        value: "",
-        error: "Filter contains unsupported control or invisible characters.",
-        ast: null,
-      };
-    }
-
-    const collapsed = raw.replace(/\s+/g, " ").trim();
-    if (!collapsed) {
-      return { ok: true, value: "", error: "", ast: null };
-    }
-    if (collapsed.length > MAX_FILTER_LEN) {
-      return {
-        ok: false,
-        value: "",
-        error: `Filter must be ${MAX_FILTER_LEN} characters or fewer.`,
-        ast: null,
-      };
-    }
-
-    const lexed = tokenizeQueryFilter(collapsed);
-    if (!lexed.ok) {
-      return { ok: false, value: "", error: lexed.error, ast: null };
-    }
-
-    let termCount = 0;
-    const rawTokens = lexed.tokens;
-    const normalizedItems = [];
-
-    for (const tok of rawTokens) {
-      if (tok.type === "(" || tok.type === ")") {
-        normalizedItems.push({ kind: tok.type, raw: tok.raw });
-        continue;
-      }
-      if (tok.type === "phrase") {
-        termCount++;
-        if (termCount > MAX_FILTER_TOKENS) {
-          return {
-            ok: false,
-            value: "",
-            error: `Filter must have ${MAX_FILTER_TOKENS} terms or fewer.`,
-            ast: null,
-          };
-        }
-        normalizedItems.push({
-          kind: "phrase",
-          negated: tok.negated,
-          value: tok.value,
-          raw: tok.raw,
-        });
-        continue;
-      }
-
-      const word = tok.raw;
-      if (word === "OR") {
-        normalizedItems.push({ kind: "OR", raw: "OR" });
-        continue;
-      }
-
-      termCount++;
-      if (termCount > MAX_FILTER_TOKENS) {
-        return {
-          ok: false,
-          value: "",
-          error: `Filter must have ${MAX_FILTER_TOKENS} terms or fewer.`,
-          ast: null,
-        };
-      }
-
-      if (word === "-") {
-        return { ok: false, value: "", error: "Incomplete exclusion '-' in filter.", ast: null };
-      }
+      if (word === "OR") { items.push({ kind: "OR", raw: "OR" }); continue; }
+      if (!bump()) return fail(`Filter must have ${MAX_FILTER_TOKENS} terms or fewer.`);
+      if (word === "-") return fail("Incomplete exclusion '-' in filter.");
 
       const negated = word.startsWith("-") && word.length > 1;
       const body = negated ? word.slice(1) : word;
-
       const opMatch = body.match(/^([A-Za-z_][A-Za-z0-9_]*):(.*)$/);
       if (opMatch) {
         const op = opMatch[1].toLowerCase();
         const arg = opMatch[2];
-        if (BLOCKED_FILTER_OPERATORS.has(op)) {
-          return {
-            ok: false,
-            value: "",
-            error: `Operator '${op}:' is not allowed in filter.`,
-            ast: null,
-          };
-        }
+        if (BLOCKED_FILTER_OPERATORS.has(op)) return fail(`Operator '${op}:' is not allowed in filter.`);
         if (op === "from" || op === "to") {
-          const handle = arg.replace(/^@/, "");
-          if (!HANDLE_RE.test(handle)) {
-            return {
-              ok: false,
-              value: "",
-              error: `Invalid handle for '${op}:'.`,
-              ast: null,
-            };
-          }
-          const lowerHandle = handle.toLowerCase();
-          normalizedItems.push({
-            kind: "op",
-            op,
-            negated,
-            value: lowerHandle,
-            raw: `${negated ? "-" : ""}${op}:${lowerHandle}`,
-          });
-          continue;
-        }
-        if (op === "lang") {
-          if (!LANG_RE.test(arg)) {
-            return {
-              ok: false,
-              value: "",
-              error: "Invalid language code for 'lang:'.",
-              ast: null,
-            };
-          }
-          const lowerLang = arg.toLowerCase();
-          normalizedItems.push({
-            kind: "op",
-            op: "lang",
-            negated,
-            value: lowerLang,
-            raw: `${negated ? "-" : ""}lang:${lowerLang}`,
-          });
-          continue;
-        }
-        if (op === "filter") {
-          const lowerFlag = arg.toLowerCase();
-          if (!SAFE_FILTER_FLAGS.has(lowerFlag)) {
-            return {
-              ok: false,
-              value: "",
-              error: `Unsupported filter flag '${arg}'.`,
-              ast: null,
-            };
-          }
-          normalizedItems.push({
-            kind: "op",
-            op: "filter",
-            negated,
-            value: lowerFlag,
-            raw: `${negated ? "-" : ""}filter:${lowerFlag}`,
-          });
-          continue;
-        }
-        if (COUNT_OPERATORS.has(op)) {
-          if (negated || !/^\d{1,7}$/.test(arg)) {
-            return {
-              ok: false,
-              value: "",
-              error: `Invalid value for '${op}:'.`,
-              ast: null,
-            };
-          }
+          const h = arg.replace(/^@/, "");
+          if (!HANDLE_RE.test(h)) return fail(`Invalid handle for '${op}:'.`);
+          const lower = h.toLowerCase();
+          items.push({ kind: "op", op, negated, value: lower, raw: `${negated ? "-" : ""}${op}:${lower}` });
+        } else if (op === "lang") {
+          if (!LANG_RE.test(arg)) return fail("Invalid language code for 'lang:'.");
+          const lower = arg.toLowerCase();
+          items.push({ kind: "op", op: "lang", negated, value: lower, raw: `${negated ? "-" : ""}lang:${lower}` });
+        } else if (op === "filter") {
+          const lower = arg.toLowerCase();
+          if (!SAFE_FILTER_FLAGS.has(lower)) return fail(`Unsupported filter flag '${arg}'.`);
+          items.push({ kind: "op", op: "filter", negated, value: lower, raw: `${negated ? "-" : ""}filter:${lower}` });
+        } else if (COUNT_OPERATORS.has(op)) {
           const num = Number(arg);
-          if (!Number.isFinite(num) || num < 0 || num > 1000000) {
-            return {
-              ok: false,
-              value: "",
-              error: `Value for '${op}:' must be between 0 and 1000000.`,
-              ast: null,
-            };
+          if (negated || !/^\d{1,7}$/.test(arg) || !Number.isFinite(num) || num < 0 || num > 1000000) {
+            return fail(`Invalid value for '${op}:'.`);
           }
-          normalizedItems.push({
-            kind: "op",
-            op,
-            negated: false,
-            value: num,
-            raw: `${op}:${num}`,
-          });
-          continue;
+          items.push({ kind: "op", op, negated: false, value: num, raw: `${op}:${num}` });
+        } else {
+          return fail(`Unsupported operator '${op}:'.`);
         }
-        return {
-          ok: false,
-          value: "",
-          error: `Unsupported operator '${op}:'.`,
-          ast: null,
-        };
-      }
-
-      if (body.startsWith("@")) {
-        const handle = body.slice(1);
-        if (!HANDLE_RE.test(handle)) {
-          return { ok: false, value: "", error: `Invalid mention '${body}'.`, ast: null };
-        }
-        normalizedItems.push({
-          kind: "term",
-          negated,
-          value: `@${handle.toLowerCase()}`,
-          raw: `${negated ? "-" : ""}@${handle.toLowerCase()}`,
-        });
         continue;
       }
-
-      if ((body.startsWith("#") || body.startsWith("$")) && body.length === 1) {
-        return {
-          ok: false,
-          value: "",
-          error: `Incomplete '${body}' token in filter.`,
-          ast: null,
-        };
+      if (body.startsWith("@")) {
+        const h = body.slice(1);
+        if (!HANDLE_RE.test(h)) return fail(`Invalid mention '${body}'.`);
+        const lower = `@${h.toLowerCase()}`;
+        items.push({ kind: "term", negated, value: lower, raw: `${negated ? "-" : ""}${lower}` });
+        continue;
       }
-
-      normalizedItems.push({
-        kind: "term",
-        negated,
-        value: body,
-        raw: `${negated ? "-" : ""}${body}`,
-      });
+      if ((body.startsWith("#") || body.startsWith("$")) && body.length === 1) {
+        return fail(`Incomplete '${body}' token in filter.`);
+      }
+      items.push({ kind: "term", negated, value: body, raw: `${negated ? "-" : ""}${body}` });
     }
 
-    // Parse balanced parentheses and OR branches (non-recursive depth-safe parser).
+    // Precedence: unquoted comma-OR binds tighter than space-AND, which binds tighter than explicit OR.
+    // "Paris, SF -crypto" -> "(Paris OR SF) -crypto"; "Paris, SF, AI" -> "Paris OR SF OR AI".
     let pos = 0;
-
-    function parseOrExpr(isNested) {
+    const unwrap = (list) => (list.length === 1 && list[0].kind === "group" ? list[0].node : { type: "and", items: list });
+    const parseAtom = () => {
+      const it = items[pos];
+      if (!it || it.kind === ")" || it.kind === "OR" || it.kind === ",") return null;
+      pos++;
+      if (it.kind !== "(") return { ok: true, item: it };
+      const sub = parseOrExpr(true);
+      return sub.ok ? { ok: true, item: { kind: "group", node: sub.node } } : sub;
+    };
+    const parseCommaOr = () => {
+      const first = parseAtom();
+      if (!first) return { ok: false, error: "Misplaced separator in filter." };
+      if (!first.ok) return first;
+      const branches = [[first.item]];
+      while (pos < items.length && items[pos].kind === ",") {
+        pos++;
+        const next = parseAtom();
+        if (!next) return { ok: false, error: "Dangling comma in filter." };
+        if (!next.ok) return next;
+        branches.push([next.item]);
+      }
+      return { ok: true, item: branches.length === 1 ? first.item : { kind: "group", node: { type: "or", branches } } };
+    };
+    const parseOrExpr = (isNested) => {
       const branches = [];
       let current = [];
       let sawOr = false;
-
-      while (pos < normalizedItems.length) {
-        const item = normalizedItems[pos];
-        if (item.kind === ")") {
-          if (!isNested) {
-            return { ok: false, error: "Unbalanced ')' in filter." };
-          }
+      while (pos < items.length) {
+        const it = items[pos];
+        if (it.kind === ")") {
+          if (!isNested) return { ok: false, error: "Unbalanced ')' in filter." };
           pos++;
-          if (current.length === 0) {
-            return {
-              ok: false,
-              error: sawOr ? "Dangling 'OR' in filter." : "Empty parentheses in filter.",
-            };
-          }
+          if (!current.length) return { ok: false, error: sawOr ? "Dangling 'OR' in filter." : "Empty parentheses in filter." };
           branches.push(current);
-          return {
-            ok: true,
-            node: branches.length === 1 ? { type: "and", items: branches[0] } : { type: "or", branches },
-          };
+          return { ok: true, node: branches.length === 1 ? unwrap(current) : { type: "or", branches } };
         }
-
-        if (item.kind === "OR") {
-          if (current.length === 0) {
-            return { ok: false, error: "Misplaced 'OR' in filter." };
-          }
+        if (it.kind === "OR") {
+          if (!current.length) return { ok: false, error: "Misplaced 'OR' in filter." };
           sawOr = true;
           branches.push(current);
           current = [];
           pos++;
           continue;
         }
-
-        if (item.kind === "(") {
-          pos++;
-          const sub = parseOrExpr(true);
-          if (!sub.ok) return sub;
-          current.push({ kind: "group", node: sub.node });
-          continue;
-        }
-
-        current.push(item);
-        pos++;
+        if (it.kind === ",") return { ok: false, error: "Misplaced comma in filter." };
+        const part = parseCommaOr();
+        if (!part.ok) return part;
+        current.push(part.item);
       }
-
-      if (isNested) {
-        return { ok: false, error: "Unbalanced '(' in filter." };
-      }
-      if (current.length === 0) {
-        return { ok: false, error: "Dangling 'OR' in filter." };
-      }
+      if (isNested) return { ok: false, error: "Unbalanced '(' in filter." };
+      if (!current.length) return { ok: false, error: "Dangling 'OR' in filter." };
       branches.push(current);
-      return {
-        ok: true,
-        node: branches.length === 1 ? { type: "and", items: branches[0] } : { type: "or", branches },
-      };
-    }
+      return { ok: true, node: branches.length === 1 ? unwrap(current) : { type: "or", branches } };
+    };
 
     const parsed = parseOrExpr(false);
-    if (!parsed.ok) {
-      return { ok: false, value: "", error: parsed.error, ast: null };
-    }
+    return parsed.ok ? { ok: true, value: formatFilterNode(parsed.node), error: "", ast: parsed.node } : fail(parsed.error);
+  }
 
-    function formatNode(node) {
-      if (node.type === "or") {
-        return node.branches.map((branch) => branch.map(formatItem).join(" ")).join(" OR ");
+  const formatFilterItem = (it) => (it.kind === "group" ? `(${formatFilterNode(it.node)})` : it.raw);
+  const formatFilterNode = (n) => (n.type === "or" ? n.branches.map((b) => b.map(formatFilterItem).join(" ")).join(" OR ") : n.items.map(formatFilterItem).join(" "));
+  const validateQueryFilter = (raw) => { const r = parseFilter(raw); return { ok: r.ok, value: r.value, error: r.error }; };
+  const normalizeQueryFilter = (raw) => { const r = parseFilter(raw); return r.ok ? r.value : ""; };
+
+  function formatFilterForBluesky(queryFilter) {
+    const res = parseFilter(queryFilter);
+    if (!res.ok || !res.ast) return { q: "", lang: "" };
+    let lang = "";
+    const stripItem = (it, top) => {
+      if (it.kind === "group") {
+        const c = stripNode(it.node, false);
+        return !c ? null : c.type === "and" && c.items.length === 1 ? c.items[0] : { kind: "group", node: c };
       }
-      return node.items.map(formatItem).join(" ");
-    }
-
-    function formatItem(item) {
-      if (item.kind === "group") return `(${formatNode(item.node)})`;
-      return item.raw;
-    }
-
-    return {
-      ok: true,
-      value: formatNode(parsed.node),
-      error: "",
-      ast: parsed.node,
+      if (it.kind === "op") {
+        if (it.op === "lang" && !it.negated && top && !lang) lang = it.value;
+        return null;
+      }
+      return it;
     };
+    const stripNode = (n, top) => {
+      if (n.type === "or") {
+        const branches = n.branches.map((b) => b.map((it) => stripItem(it, false)).filter(Boolean)).filter((b) => b.length);
+        return !branches.length ? null : branches.length === 1 ? { type: "and", items: branches[0] } : { type: "or", branches };
+      }
+      const kept = n.items.map((it) => stripItem(it, top)).filter(Boolean);
+      return kept.length ? { type: "and", items: kept } : null;
+    };
+    const cleaned = stripNode(res.ast, true);
+    return { q: cleaned ? formatFilterNode(cleaned) : "", lang };
   }
 
-  function validateQueryFilter(raw) {
-    const res = validateAndParseFilterTokens(raw);
-    return { ok: res.ok, value: res.value, error: res.error };
-  }
-
-  function normalizeQueryFilter(raw) {
-    const res = validateAndParseFilterTokens(raw);
-    return res.ok ? res.value : "";
-  }
-
-  function prefixToSearchTerm(pSpec) {
-    return pSpec.queryParam ? pSpec.prefix : `https://${pSpec.prefix}`;
+  function parseTextFilter(queryFilter) {
+    const out = { includeTerms: [], excludeTerms: [], orGroups: [], fromHandles: [], excludeHandles: [], filterFlags: [], lang: null, excludeLangs: [] };
+    const res = parseFilter(queryFilter);
+    if (!res.ok || !res.ast) return out;
+    const visit = (n, inOr) => {
+      if (n.type === "or") {
+        const flat = n.branches.map((b) =>
+          b.length === 1 && (b[0].kind === "term" || b[0].kind === "phrase")
+            ? `${b[0].negated ? "-" : ""}${b[0].value.toLowerCase()}`
+            : b.map((it) => (it.kind === "group" ? formatFilterItem(it) : it.raw).toLowerCase()).join(" ")
+        );
+        if (flat.length) out.orGroups.push(flat);
+        return;
+      }
+      for (const it of n.items) {
+        if (it.kind === "group") visit(it.node, inOr);
+        else if (it.kind === "phrase" || it.kind === "term") {
+          const val = it.value.toLowerCase();
+          if (it.negated) out.excludeTerms.push(val);
+          else if (!inOr) out.includeTerms.push(val);
+        } else if (it.kind === "op") {
+          if (it.op === "from") (it.negated ? out.excludeHandles : !inOr ? out.fromHandles : []).push(it.value);
+          else if (it.op === "lang") {
+            if (it.negated) out.excludeLangs.push(it.value);
+            else if (!inOr && !out.lang) out.lang = it.value;
+          } else if (it.op === "filter") out.filterFlags.push(`${it.negated ? "-" : ""}${it.value}`);
+        }
+      }
+    };
+    visit(res.ast, false);
+    return out;
   }
 
   function buildSearchUrl(targetPrefix, queryFilter = "", opts = {}) {
-    const spec =
-      parseTargetSpec(targetPrefix, opts) || parseTargetSpec(DEFAULT_TARGET_PREFIX);
-    const parsedPrefixes = spec.prefixes.map((p) => parseTargetPrefix(p)).filter(Boolean);
-    const terms = parsedPrefixes.map(prefixToSearchTerm);
+    const info = parseSpecInternal(targetPrefix, opts) || parseSpecInternal(DEFAULT_TARGET_PREFIX, {});
+    const terms = info.parsedPrefixes.map((p) => (p.queryParam ? p.prefix : `https://${p.prefix}`));
     const base = terms.length > 1 ? `(${terms.join(" OR ")})` : terms[0];
-
     const cleanFilter = normalizeQueryFilter(queryFilter);
     let q = base;
     if (cleanFilter) {
-      const wrappedBase = terms.length > 1 ? base : `(${base})`;
-      const combined = `${wrappedBase} (${cleanFilter})`;
-      if (combined.length <= MAX_SEARCH_QUERY_LEN) {
-        q = combined;
-      }
+      const combined = `${terms.length > 1 ? base : `(${base})`} (${cleanFilter})`;
+      if (combined.length <= MAX_SEARCH_QUERY_LEN) q = combined;
     }
-    if (q.length > MAX_SEARCH_QUERY_LEN) {
-      q = terms[0];
-    }
-
+    if (q.length > MAX_SEARCH_QUERY_LEN) q = terms[0];
     const url = new URL("https://x.com/search");
     url.searchParams.set("q", q);
     url.searchParams.set("src", "typed_query");
@@ -1285,676 +658,313 @@
 
   function queryMentionsPrefix(query, pSpec) {
     const lower = query.toLowerCase();
+    const negDepth = new Uint8Array(lower.length);
+    const stack = [];
+    for (let i = 0; i < lower.length; i++) {
+      if (lower[i] === "(") stack.push((stack.length > 0 && stack[stack.length - 1]) || (i > 0 && lower[i - 1] === "-"));
+      else if (lower[i] === ")" && stack.length) stack.pop();
+      if (stack.length && stack[stack.length - 1]) negDepth[i] = 1;
+    }
     const cleanPath = pSpec.path.replace(/\/+$/, "").toLowerCase();
     const hostPathTarget = `${pSpec.host}${pSpec.path !== "/" ? cleanPath : ""}`;
-    const hostPathRe = new RegExp(
-      `(?:^|[\\s("'])(?:https?:\\/\\/)?(?:www\\.)?${escapeRegex(hostPathTarget)}(?:$|[\\s"')/?&])`,
-      "gi"
-    );
-
-    let matchedHostPath = false;
+    const re = new RegExp(`(?:^|[\\s("'])(?:https?:\\/\\/)?(?:www\\.)?${escapeRegex(hostPathTarget)}(?:$|[\\s"')/?&])`, "gi");
+    let matched = false;
     let m;
-    while ((m = hostPathRe.exec(lower)) !== null) {
-      if (m.index > 0 && lower[m.index - 1] === "-") continue;
-      // Reject negated groups like "-(https://prefix)".
-      if (m[0].startsWith("(") && m.index > 0 && lower[m.index - 1] === "-") continue;
-      matchedHostPath = true;
+    while ((m = re.exec(lower)) !== null) {
+      const termPos = m.index + (m[0].length > 0 && /[\s("']/.test(m[0][0]) ? 1 : 0);
+      if ((m.index > 0 && lower[m.index - 1] === "-") || negDepth[termPos]) continue;
+      matched = true;
       break;
     }
-    if (!matchedHostPath) return false;
-
-    if (pSpec.queryParam) {
-      const paramRe = new RegExp(
-        `(?:^|[?&\\s])${escapeRegex(pSpec.queryParam.toLowerCase())}=`,
-        "i"
-      );
-      if (!paramRe.test(lower)) return false;
-    }
-    return true;
+    if (!matched) return false;
+    return !pSpec.queryParam || new RegExp(`(?:^|[?&\\s])${escapeRegex(pSpec.queryParam.toLowerCase())}=`, "i").test(lower);
   }
 
   function isTargetSearchUrl(urlStr, targetPrefix, opts = {}) {
-    if (typeof urlStr !== "string" || !urlStr) return false;
-    if (CONTROL_OR_INVISIBLE_RE.test(urlStr)) return false;
-    const spec =
-      parseTargetSpec(targetPrefix, opts) || parseTargetSpec(DEFAULT_TARGET_PREFIX);
+    if (typeof urlStr !== "string" || !urlStr || CONTROL_OR_INVISIBLE_RE.test(urlStr)) return false;
+    const info = parseSpecInternal(targetPrefix, opts) || parseSpecInternal(DEFAULT_TARGET_PREFIX, {});
     try {
-      const parsed = new URL(urlStr);
-      if (parsed.protocol !== "https:") return false;
-      if (parsed.username || parsed.password || parsed.port) return false;
-      const afterProto = urlStr.replace(/^https:\/\//i, "");
-      const auth = afterProto.split(/[/?#]/)[0];
-      if (auth.includes("@") || auth.includes(":")) return false;
-      if (!SEARCH_HOSTS.has(parsed.hostname.toLowerCase())) return false;
-      if (!/^\/search\/?$/.test(parsed.pathname)) return false;
-      if (parsed.searchParams.getAll("q").length !== 1) return false;
-
-      const query = parsed.searchParams.get("q") || "";
-      return spec.prefixes.some((p) => {
-        const pSpec = parseTargetPrefix(p);
-        return pSpec ? queryMentionsPrefix(query, pSpec) : false;
-      });
-    } catch {
-      return false;
-    }
+      const p = new URL(urlStr);
+      const auth = urlStr.replace(/^https:\/\//i, "").split(/[/?#]/)[0];
+      if (p.protocol !== "https:" || p.username || p.password || p.port || auth.includes("@") || auth.includes(":")) return false;
+      if (!SEARCH_HOSTS.has(p.hostname.toLowerCase()) || !/^\/search\/?$/.test(p.pathname) || p.searchParams.getAll("q").length !== 1) return false;
+      const q = p.searchParams.get("q") || "";
+      return info.parsedPrefixes.some((pSpec) => queryMentionsPrefix(q, pSpec));
+    } catch { return false; }
   }
 
-  // Exactly the search this extension builds. Any website can link to a search with
-  // extra operators (from:, until:, PF=1), so only this one may be picked automatically.
   function isOwnSearchUrl(urlStr, targetPrefix, queryFilter = "", opts = {}) {
     if (!isTargetSearchUrl(urlStr, targetPrefix, opts)) return false;
     const params = new URL(urlStr).searchParams;
-    for (const key of params.keys()) {
-      if (!ALLOWED_SEARCH_PARAMS.has(key)) return false;
-    }
-    if (params.getAll("q").length !== 1) return false;
-    const fVals = params.getAll("f");
-    if (fVals.length > 1 || (fVals.length === 1 && fVals[0] !== "live")) return false;
-    const srcVals = params.getAll("src");
-    if (srcVals.length > 1 || (srcVals.length === 1 && !ALLOWED_SEARCH_SRC.has(srcVals[0]))) {
-      return false;
-    }
-    const expectedQ = new URL(buildSearchUrl(targetPrefix, queryFilter, opts)).searchParams.get("q");
-    return params.get("q") === expectedQ;
+    for (const k of params.keys()) if (!ALLOWED_SEARCH_PARAMS.has(k)) return false;
+    const f = params.getAll("f");
+    const src = params.getAll("src");
+    if (params.getAll("q").length !== 1 || f.length > 1 || (f.length === 1 && f[0] !== "live")) return false;
+    if (src.length > 1 || (src.length === 1 && !ALLOWED_SEARCH_SRC.has(src[0]))) return false;
+    return params.get("q") === new URL(buildSearchUrl(targetPrefix, queryFilter, opts)).searchParams.get("q");
   }
 
   function isLatestSearchUrl(urlStr, targetPrefix, opts = {}) {
     if (!isTargetSearchUrl(urlStr, targetPrefix, opts)) return false;
-    try {
-      return new URL(urlStr).searchParams.get("f") === "live";
-    } catch {
-      return false;
-    }
+    try { return new URL(urlStr).searchParams.get("f") === "live"; } catch { return false; }
   }
 
   function ensureLatestSearchUrl(urlStr, targetPrefix, queryFilter = "", opts = {}) {
-    if (!isTargetSearchUrl(urlStr, targetPrefix, opts)) {
-      return buildSearchUrl(targetPrefix, queryFilter, opts);
-    }
-    try {
-      const parsed = new URL(urlStr);
-      parsed.searchParams.set("f", "live");
-      return parsed.toString();
-    } catch {
-      return buildSearchUrl(targetPrefix, queryFilter, opts);
-    }
+    if (!isTargetSearchUrl(urlStr, targetPrefix, opts)) return buildSearchUrl(targetPrefix, queryFilter, opts);
+    try { const p = new URL(urlStr); p.searchParams.set("f", "live"); return p.toString(); } catch { return buildSearchUrl(targetPrefix, queryFilter, opts); }
   }
 
-  function normalizePathnameForCompare(pathname) {
-    return (pathname || "/").replace(/\/+$/, "") || "/";
-  }
-
-  function matchSinglePrefix(cleaned, parsed, host, prefixSpec, spec) {
-    if (host !== prefixSpec.host) return null;
-
-    if (prefixSpec.queryParam) {
-      if (
-        normalizePathnameForCompare(parsed.pathname) !==
-        normalizePathnameForCompare(prefixSpec.path)
-      ) {
-        return null;
-      }
-      for (const [k, v] of prefixSpec.staticParams) {
+  function matchSinglePrefix(parsed, host, pSpec, spec) {
+    if (host !== pSpec.host) return null;
+    if (pSpec.queryParam) {
+      const norm = (p) => (p || "/").replace(/\/+$/, "") || "/";
+      if (norm(parsed.pathname) !== norm(pSpec.path)) return null;
+      for (const [k, v] of pSpec.staticParams) {
         const vals = parsed.searchParams.getAll(k);
         if (vals.length !== 1 || vals[0] !== v) return null;
       }
-      const tokenVals = parsed.searchParams.getAll(prefixSpec.queryParam);
-      if (tokenVals.length !== 1) return null;
-      const token = tokenVals[0];
-      if (!isValidToken(token, spec)) return null;
-
-      const primaryBaseEntries = [
-        ...spec.staticParams,
-        [spec.queryParam, token],
-      ];
-      const extraParams = collectExtraParams(
-        parsed.searchParams,
-        spec,
-        prefixSpec.queryParam,
-        prefixSpec.staticParams,
-        primaryBaseEntries.length
-      );
-      const baseKey = `${spec.host}${spec.path}?${formatQueryEntries(primaryBaseEntries)}`;
-      const key = buildKeyWithOptionalParams(baseKey, extraParams, spec);
-      const allUrlEntries = [...primaryBaseEntries, ...extraParams];
-      const url = `https://${spec.host}${spec.path}?${formatQueryEntries(allUrlEntries)}`;
-      if (url.length > MAX_CANONICAL_URL_LEN) return null;
-
-      return { token, key, url, matchedPrefix: prefixSpec.prefix };
+      const tokenVals = parsed.searchParams.getAll(pSpec.queryParam);
+      if (tokenVals.length !== 1 || !isValidToken(tokenVals[0], spec)) return null;
+      const baseEntries = [...spec.staticParams, [spec.queryParam, tokenVals[0]]];
+      const extra = collectExtraParams(parsed.searchParams, spec, pSpec.queryParam, pSpec.staticParams, baseEntries.length);
+      const baseKey = `${spec.host}${spec.path}?${formatQueryEntries(baseEntries)}`;
+      const url = `https://${spec.host}${spec.path}?${formatQueryEntries([...baseEntries, ...extra])}`;
+      return url.length > MAX_CANONICAL_URL_LEN ? null : { token: tokenVals[0], key: buildKeyWithOptionalParams(baseKey, extra, spec), url, matchedPrefix: pSpec.prefix };
     }
-
-    if (!parsed.pathname.startsWith(prefixSpec.path)) {
-      return null;
-    }
-    let remainder = parsed.pathname.slice(prefixSpec.path.length);
-    remainder = remainder.replace(/\/+$/, "");
-    if (!remainder) return null;
-
-    if (spec.suffix) {
-      if (remainder.toLowerCase().endsWith(spec.suffix.toLowerCase())) {
-        remainder = remainder.slice(0, remainder.length - spec.suffix.length);
-        remainder = remainder.replace(/\/+$/, "");
-      }
-    }
-    if (!remainder) return null;
-    if (!isValidToken(remainder, spec)) return null;
-
-    const extraParams = collectExtraParams(parsed.searchParams, spec, "", [], 0);
-    const baseKey = `${spec.canonicalPrefix}${remainder}`;
-    const key = buildKeyWithOptionalParams(baseKey, extraParams, spec);
-    const canonicalPath = `${spec.canonicalPrefix}${remainder}${spec.suffix || ""}`;
-    const url = extraParams.length
-      ? `https://${canonicalPath}?${formatQueryEntries(extraParams)}`
-      : `https://${canonicalPath}`;
-    if (url.length > MAX_CANONICAL_URL_LEN) return null;
-
-    return { token: remainder, key, url, matchedPrefix: prefixSpec.prefix };
+    if (!parsed.pathname.startsWith(pSpec.path)) return null;
+    let rem = parsed.pathname.slice(pSpec.path.length).replace(/\/+$/, "");
+    if (!rem) return null;
+    if (spec.suffix && rem.toLowerCase().endsWith(spec.suffix.toLowerCase())) rem = rem.slice(0, -spec.suffix.length).replace(/\/+$/, "");
+    if (!rem || !isValidToken(rem, spec)) return null;
+    const extra = collectExtraParams(parsed.searchParams, spec, "", [], 0);
+    const canonicalPath = `${spec.canonicalPrefix}${rem}${spec.suffix || ""}`;
+    const url = extra.length ? `https://${canonicalPath}?${formatQueryEntries(extra)}` : `https://${canonicalPath}`;
+    return url.length > MAX_CANONICAL_URL_LEN ? null : { token: rem, key: buildKeyWithOptionalParams(`${spec.canonicalPrefix}${rem}`, extra, spec), url, matchedPrefix: pSpec.prefix };
   }
 
-  function matchTargetUrlDetailed(rawUrl, targetPrefix = DEFAULT_TARGET_PREFIX, opts = {}) {
+  function matchWithInfo(rawUrl, info) {
     if (typeof rawUrl !== "string") return null;
-    const rawTrimmed = rawUrl.trim();
-    if (!rawTrimmed || rawTrimmed.length > MAX_URL_LEN) return null;
-    if (CONTROL_OR_INVISIBLE_RE.test(rawTrimmed)) return null;
-    if (
-      rawTrimmed.includes("\u2026") ||
-      rawTrimmed.includes("...") ||
-      rawTrimmed.includes("..") ||
-      rawTrimmed.includes("\\") ||
-      ENCODED_TRAVERSAL_RE.test(rawTrimmed)
-    ) {
-      return null;
-    }
-
-    const spec = parseTargetSpec(targetPrefix, opts);
-    if (!spec) return null;
-
-    let end = rawTrimmed.length;
-    while (end > 0 && TRAILING_PUNCT.includes(rawTrimmed[end - 1])) end--;
-    const cleaned = rawTrimmed.slice(0, end);
-    if (!cleaned) return null;
-
-    const protoMatch = cleaned.match(/^https?:\/\//i);
-    if (!protoMatch) return null;
-    const afterProto = cleaned.slice(protoMatch[0].length);
-    const authority = afterProto.split(/[/?#]/)[0];
-    if (!authority || authority.includes("@") || authority.includes(":")) {
-      return null;
-    }
-
+    const trimmed = rawUrl.trim();
+    if (!trimmed || trimmed.length > MAX_URL_LEN || CONTROL_OR_INVISIBLE_RE.test(trimmed)) return null;
+    if (trimmed.includes("\u2026") || trimmed.includes("...") || trimmed.includes("..") || trimmed.includes("\\") || ENCODED_TRAVERSAL_RE.test(trimmed)) return null;
+    let end = trimmed.length;
+    while (end > 0 && TRAILING_PUNCT.includes(trimmed[end - 1])) end--;
+    const cleaned = trimmed.slice(0, end);
+    const proto = cleaned.match(/^https?:\/\//i);
+    if (!proto) return null;
+    const afterProto = cleaned.slice(proto[0].length);
+    const sep = afterProto.search(/[/?#]/);
+    const auth = sep === -1 ? afterProto : afterProto.slice(0, sep);
+    const rawPath = sep === -1 ? "/" : afterProto.slice(sep).split(/[?#]/)[0] || "/";
+    if (!auth || auth.includes("@") || auth.includes(":") || DOT_SEGMENT_RE.test(rawPath)) return null;
     let parsed;
-    try {
-      parsed = new URL(cleaned);
-    } catch {
-      return null;
-    }
-
-    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
-    if (parsed.username || parsed.password || parsed.port) return null;
+    try { parsed = new URL(cleaned); } catch { return null; }
+    if ((parsed.protocol !== "https:" && parsed.protocol !== "http:") || parsed.username || parsed.password || parsed.port) return null;
     const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
     if (isBlockedHost(host)) return null;
-
-    for (const p of spec.prefixes) {
-      const pSpec = parseTargetPrefix(p);
-      if (!pSpec) continue;
-      const hit = matchSinglePrefix(cleaned, parsed, host, pSpec, spec);
+    for (const pSpec of info.parsedPrefixes) {
+      const hit = matchSinglePrefix(parsed, host, pSpec, info.spec);
       if (hit) return hit;
     }
     return null;
   }
 
-  function matchTargetUrl(rawUrl, targetPrefix = DEFAULT_TARGET_PREFIX, opts = {}) {
-    const detailed = matchTargetUrlDetailed(rawUrl, targetPrefix, opts);
-    if (!detailed) return null;
-    return {
-      token: detailed.token,
-      key: detailed.key,
-      url: detailed.url,
-    };
-  }
-
-  // "https://evil.com/x;claude.ai/referral/abc" is one link to evil.com.
-  function isInsideAnotherUrl(text, index) {
-    const before = text.slice(Math.max(0, index - MAX_URL_LEN), index);
-    const token = before.split(/\s/).pop();
-    return /:\/\/|[a-z0-9-]\.[a-z]{2,}[/?#:]/i.test(token);
-  }
+  const matchTargetUrlDetailed = (rawUrl, targetPrefix = DEFAULT_TARGET_PREFIX, opts = {}) => {
+    const info = parseSpecInternal(targetPrefix, opts);
+    return info ? matchWithInfo(rawUrl, info) : null;
+  };
+  const matchTargetUrl = (rawUrl, targetPrefix = DEFAULT_TARGET_PREFIX, opts = {}) => {
+    const d = matchTargetUrlDetailed(rawUrl, targetPrefix, opts);
+    return d ? { token: d.token, key: d.key, url: d.url } : null;
+  };
 
   function extractTargetUrlsFromText(text, targetPrefix = DEFAULT_TARGET_PREFIX, opts = {}) {
     if (typeof text !== "string" || !text) return [];
-    const spec = parseTargetSpec(targetPrefix, opts);
-    if (!spec) return [];
-
+    const info = parseSpecInternal(targetPrefix, opts);
+    if (!info) return [];
     const results = [];
     const seen = new Set();
-
-    for (const p of spec.prefixes) {
+    const inv = "\\u2026\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F-\\u009F\\u061C\\u200B-\\u200D\\u200E\\u200F\\u202A-\\u202E\\u2060\\u2066-\\u2069\\uFEFF\\u00AD\\u034F";
+    for (const pSpec of info.parsedPrefixes) {
       if (results.length >= MAX_EXTRACTED_MATCHES) break;
-      const pSpec = parseTargetPrefix(p);
-      if (!pSpec) continue;
-
-      let pattern;
-      if (pSpec.queryParam) {
-        const cleanPath = pSpec.path.replace(/\/+$/, "");
-        pattern = new RegExp(
-          `${LEFT_BOUNDARY}(?:https?:\\/\\/)?(?:www\\.)?${escapeRegex(pSpec.host)}(?:${escapeRegex(cleanPath)}\\/?)?\\?[^\\s"'<>)]{0,${MAX_URL_LEN}}`,
-          "gi"
-        );
-      } else {
-        pattern = new RegExp(
-          `${LEFT_BOUNDARY}(?:https?:\\/\\/)?(?:www\\.)?${escapeRegex(pSpec.prefix)}[A-Za-z0-9._~:/?#@!$&*+=%;\\\\\\-\\u2026\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F-\\u009F\\u061C\\u200B-\\u200D\\u200E\\u200F\\u202A-\\u202E\\u2060\\u2066-\\u2069\\uFEFF\\u00AD\\u034F]{1,${MAX_URL_LEN}}`,
-          "gi"
-        );
-      }
-
-      let match;
-      while ((match = pattern.exec(text)) !== null) {
-        if (results.length >= MAX_EXTRACTED_MATCHES) break;
-        if (isInsideAnotherUrl(text, match.index)) continue;
-        const candidate = match[0];
-        if (candidate.includes("\u2026") || candidate.includes("...")) continue;
-        const withProto = /^https?:\/\//i.test(candidate)
-          ? candidate
-          : `https://${candidate}`;
-        const parsed = matchTargetUrlDetailed(withProto, targetPrefix, opts);
-        if (!parsed || seen.has(parsed.key)) continue;
-        seen.add(parsed.key);
-        results.push(parsed);
+      const re = pSpec.queryParam
+        ? new RegExp(`${LEFT_BOUNDARY}(?:https?:\\/\\/)?(?:www\\.)?${escapeRegex(pSpec.host)}(?:${escapeRegex(pSpec.path.replace(/\/+$/, ""))}\\/?)?\\?[^\\s"'<>)]{0,${MAX_URL_LEN}}`, "gi")
+        : new RegExp(`${LEFT_BOUNDARY}(?:https?:\\/\\/)?(?:www\\.)?${escapeRegex(pSpec.prefix)}[A-Za-z0-9._~:/?#@!$&*+=%;\\\\\\-${inv}]{1,${MAX_URL_LEN}}`, "gi");
+      let m;
+      while ((m = re.exec(text)) !== null && results.length < MAX_EXTRACTED_MATCHES) {
+        const before = text.slice(Math.max(0, m.index - MAX_URL_LEN), m.index).split(/\s/).pop();
+        if (/:\/\/|[a-z0-9-]\.[a-z]{2,}[/?#:]/i.test(before)) continue;
+        if (m[0].includes("\u2026") || m[0].includes("...")) continue;
+        const parsed = matchWithInfo(/^https?:\/\//i.test(m[0]) ? m[0] : `https://${m[0]}`, info);
+        if (parsed && !seen.has(parsed.key)) { seen.add(parsed.key); results.push(parsed); }
       }
     }
-
     return results;
   }
 
   function decodeHtmlEntitiesOnce(str) {
     return str.replace(/&(#x[0-9a-fA-F]{1,6}|#\d{1,7}|[a-zA-Z]{2,8});/g, (full, ent) => {
       if (ent[0] === "#") {
-        const code =
-          ent[1] === "x" || ent[1] === "X"
-            ? parseInt(ent.slice(2), 16)
-            : parseInt(ent.slice(1), 10);
+        const code = ent[1] === "x" || ent[1] === "X" ? parseInt(ent.slice(2), 16) : parseInt(ent.slice(1), 10);
         if (!Number.isFinite(code) || code < 0 || code > 0x10ffff) return full;
-        if (code >= 0xd800 && code <= 0xdfff) return "";
-        try {
-          return String.fromCodePoint(code);
-        } catch {
-          return full;
-        }
+        return code >= 0xd800 && code <= 0xdfff ? "" : String.fromCodePoint(code);
       }
-      const mapped = HTML_ENTITIES[ent.toLowerCase()];
-      return mapped !== undefined ? mapped : full;
+      return HTML_ENTITIES[ent.toLowerCase()] ?? full;
     });
   }
 
   function stripUrlsFromText(text, stripTargetUrls) {
     let out = text;
     if (Array.isArray(stripTargetUrls)) {
-      const cap = Math.min(stripTargetUrls.length, MAX_EXTRACTED_MATCHES);
-      for (let i = 0; i < cap; i++) {
-        const target = stripTargetUrls[i];
-        if (typeof target !== "string" || !target) continue;
-        const re = new RegExp(escapeRegex(target), "gi");
-        out = out.replace(re, " ");
+      for (let i = 0; i < Math.min(stripTargetUrls.length, MAX_EXTRACTED_MATCHES); i++) {
+        if (typeof stripTargetUrls[i] === "string" && stripTargetUrls[i]) {
+          out = out.replace(new RegExp(escapeRegex(stripTargetUrls[i]), "gi"), " ");
+        }
       }
     }
-    out = out.replace(/(?:https?:\/\/|www\.)[^\s"'<>]+/gi, " ");
-    out = out.replace(/(?:^|[\s(])t\.co\/[A-Za-z0-9]+/gi, " ");
-    return out;
+    return out.replace(/(?:https?:\/\/|www\.)[^\s"'<>]+/gi, " ").replace(/(?<![A-Za-z0-9_.])t\.co\/[A-Za-z0-9]+/gi, "");
   }
 
   function sanitizeSnippet(raw, opts = {}) {
     if (typeof raw !== "string" || !raw) return "";
-    const options = opts && typeof opts === "object" ? opts : {};
-    const maxLen =
-      options.maxLen !== undefined && Number.isFinite(Number(options.maxLen))
-        ? Math.max(0, Math.floor(Number(options.maxLen)))
-        : 140;
-    const decodeEntities = Boolean(options.decodeEntities);
-    const stripUrls = options.stripUrls !== undefined ? Boolean(options.stripUrls) : true;
-    const stripTargetUrls = options.stripTargetUrls;
-
-    if (maxLen === 0) return "";
-
+    const o = opts && typeof opts === "object" ? opts : {};
+    const maxLen = o.maxLen !== undefined && Number.isFinite(Number(o.maxLen)) ? Math.max(0, Math.floor(Number(o.maxLen))) : 140;
+    if (!maxLen) return "";
     let text = raw.slice(0, MAX_SNIPPET_INPUT_LEN);
-    if (decodeEntities) {
-      text = decodeHtmlEntitiesOnce(text);
-    }
-
-    // Turn line breaks, tabs, and special spaces into regular spaces before stripping controls.
-    text = text.replace(/[\r\n\t\u00A0\u2028\u2029]+/g, " ");
-    text = text.replace(STRIP_INVISIBLE_RE, "");
-    text = text.replace(/(\p{M}{2})\p{M}+/gu, "$1");
-
-    if (stripUrls) {
-      text = stripUrlsFromText(text, stripTargetUrls);
-    }
-
+    if (o.decodeEntities) text = decodeHtmlEntitiesOnce(text);
+    text = text.replace(/[\r\n\t\u00A0\u2028\u2029]+/g, " ").replace(STRIP_INVISIBLE_RE, "").replace(/(\p{M}{2})\p{M}+/gu, "$1");
+    if (o.stripUrls !== false) text = stripUrlsFromText(text, o.stripTargetUrls);
     text = text.replace(/\s+/g, " ").trim();
     if (!text) return "";
-
-    const codePoints = Array.from(text);
-    if (codePoints.length <= maxLen) return text;
+    const cps = Array.from(text);
+    if (cps.length <= maxLen) return text;
     if (maxLen === 1) return "\u2026";
-
-    const budget = maxLen - 1;
-    let sliced = codePoints.slice(0, budget).join("");
-    const wordFloor = Math.floor(maxLen * 0.6);
-    const slicedPointsLen = Array.from(sliced).length;
-    if (slicedPointsLen >= wordFloor) {
-      const lastSpace = sliced.lastIndexOf(" ");
-      if (lastSpace > 0 && Array.from(sliced.slice(0, lastSpace)).length >= wordFloor) {
-        sliced = sliced.slice(0, lastSpace);
-      }
-    }
+    let sliced = cps.slice(0, maxLen - 1).join("");
+    const lastSpace = sliced.lastIndexOf(" ");
+    if (lastSpace > 0 && Array.from(sliced.slice(0, lastSpace)).length >= Math.floor(maxLen * 0.6)) sliced = sliced.slice(0, lastSpace);
     return `${sliced.trimEnd()}\u2026`;
-  }
-
-  function parseTextFilter(queryFilter) {
-    const empty = {
-      includeTerms: [],
-      excludeTerms: [],
-      orGroups: [],
-      fromHandles: [],
-      excludeHandles: [],
-      filterFlags: [],
-      lang: null,
-      excludeLangs: [],
-    };
-    const res = validateAndParseFilterTokens(queryFilter);
-    if (!res.ok || !res.ast) return empty;
-
-    function visit(node, inOr) {
-      if (!node) return;
-      if (node.type === "or") {
-        const flatBranches = [];
-        let allTerms = true;
-        for (const branch of node.branches) {
-          if (branch.length === 1 && (branch[0].kind === "term" || branch[0].kind === "phrase")) {
-            flatBranches.push(
-              branch[0].negated ? `-${branch[0].value.toLowerCase()}` : branch[0].value.toLowerCase()
-            );
-          } else {
-            allTerms = false;
-            flatBranches.push(
-              branch
-                .map((it) => (it.kind === "group" ? "" : it.raw.toLowerCase()))
-                .filter(Boolean)
-                .join(" ")
-            );
-          }
-          for (const it of branch) {
-            if (it.kind === "group") {
-              visit(it.node, true);
-            } else if (it.negated && (it.kind === "term" || it.kind === "phrase")) {
-              empty.excludeTerms.push(it.value.toLowerCase());
-            } else if (it.kind === "op" && it.op === "from" && it.negated) {
-              empty.excludeHandles.push(it.value);
-            } else if (it.kind === "op" && it.op === "lang" && it.negated) {
-              empty.excludeLangs.push(it.value);
-            } else if (it.kind === "op" && it.op === "filter") {
-              empty.filterFlags.push(it.negated ? `-${it.value}` : it.value);
-            }
-          }
-        }
-        if (allTerms || flatBranches.some(Boolean)) {
-          empty.orGroups.push(flatBranches.filter(Boolean));
-        }
-        return;
-      }
-
-      for (const item of node.items) {
-        if (item.kind === "group") {
-          visit(item.node, inOr);
-          continue;
-        }
-        if (item.kind === "phrase" || item.kind === "term") {
-          const val = item.value.toLowerCase();
-          if (item.negated) {
-            empty.excludeTerms.push(val);
-          } else if (!inOr) {
-            empty.includeTerms.push(val);
-          }
-          continue;
-        }
-        if (item.kind === "op") {
-          if (item.op === "from") {
-            if (item.negated) {
-              empty.excludeHandles.push(item.value);
-            } else if (!inOr) {
-              empty.fromHandles.push(item.value);
-            }
-          } else if (item.op === "lang") {
-            if (item.negated) {
-              empty.excludeLangs.push(item.value);
-            } else if (!inOr && !empty.lang) {
-              empty.lang = item.value;
-            }
-          } else if (item.op === "filter") {
-            empty.filterFlags.push(item.negated ? `-${item.value}` : item.value);
-          }
-        }
-      }
-    }
-
-    visit(res.ast, false);
-    return empty;
   }
 
   function termMatchesText(term, textNoUrls, textWithUrls) {
     const needle = String(term || "").toLowerCase();
     if (!needle) return true;
     const haystack = needle.includes("/") || needle.includes(".") ? textWithUrls : textNoUrls;
-    if (!needle.includes(" ") && needle.length <= 4 && /^[\p{L}\p{N}_]+$/u.test(needle)) {
-      const re = new RegExp(
-        `(?:^|[^\\p{L}\\p{N}_])${escapeRegex(needle)}(?=$|[^\\p{L}\\p{N}_])`,
-        "iu"
-      );
-      return re.test(haystack);
+    if (!needle.includes(" ") && /^[\p{L}\p{N}_]+$/u.test(needle)) {
+      const pat = needle.length >= 4 ? `(?<![\\p{L}\\p{N}_])${escapeRegex(needle)}` : `(?<![\\p{L}\\p{N}_])${escapeRegex(needle)}(?![\\p{L}_])`;
+      return new RegExp(pat, "iu").test(haystack);
     }
     return haystack.includes(needle);
   }
 
-  function prepareMatchText(rawText) {
-    if (typeof rawText !== "string" || !rawText) {
-      return { noUrls: "", withUrls: "" };
-    }
-    let cleaned = rawText.slice(0, 25000);
-    cleaned = cleaned.replace(/[\r\n\t\u00A0\u2028\u2029]+/g, " ");
-    cleaned = cleaned.replace(STRIP_INVISIBLE_RE, "");
-    cleaned = cleaned.replace(/(\p{M}{2})\p{M}+/gu, "$1");
-    const withUrls = cleaned.replace(/\s+/g, " ").trim().toLowerCase();
-    const noUrls = stripUrlsFromText(cleaned, []).replace(/\s+/g, " ").trim().toLowerCase();
-    return { noUrls, withUrls };
+  function normalizeLangList(meta) {
+    const out = [];
+    const add = (v) => {
+      if (typeof v !== "string") return;
+      const base = v.trim().toLowerCase().split("-")[0];
+      if (base && !out.includes(base)) out.push(base);
+    };
+    add(meta.lang);
+    if (Array.isArray(meta.langs)) meta.langs.forEach(add);
+    else add(meta.langs);
+    return out;
   }
 
-  function matchesTextFilter(meta, queryFilter) {
-    const parsed = validateAndParseFilterTokens(queryFilter);
-    if (!parsed.ok || !parsed.ast) return true;
-
+  function matchesTextFilter(meta, queryFilter, opts = {}) {
+    if (queryFilter === undefined || queryFilter === null || queryFilter === "" || (typeof queryFilter === "string" && !queryFilter.trim())) return true;
+    const parsed = parseFilter(queryFilter);
+    if (!parsed.ok || !parsed.ast) return false; // fail CLOSED on invalid non-empty filter
+    const o = opts && typeof opts === "object" ? opts : {};
     const m = meta && typeof meta === "object" ? meta : {};
     const author = String(m.author || "").replace(/^@/, "").trim().toLowerCase();
-    const lang = typeof m.lang === "string" && m.lang.trim()
-      ? m.lang.trim().toLowerCase().split("-")[0]
-      : "";
-    const text = prepareMatchText(m.text);
+    const langs = normalizeLangList(m);
+    const cleaned = (typeof m.text === "string" ? m.text : "").slice(0, 25000).replace(/[\r\n\t\u00A0\u2028\u2029]+/g, " ").replace(STRIP_INVISIBLE_RE, "").replace(/(\p{M}{2})\p{M}+/gu, "$1");
+    const withUrls = cleaned.replace(/\s+/g, " ").trim().toLowerCase();
+    const noUrls = stripUrlsFromText(cleaned, []).replace(/\s+/g, " ").trim().toLowerCase();
 
-    function evalItem(item) {
-      if (item.kind === "group") return evalNode(item.node);
-      if (item.kind === "phrase" || item.kind === "term") {
-        const hit = termMatchesText(item.value, text.noUrls, text.withUrls);
-        return item.negated ? !hit : hit;
+    const evalLeaf = (it) => {
+      if (it.kind === "phrase" || it.kind === "term") {
+        const hit = termMatchesText(it.value, noUrls, withUrls);
+        return it.negated ? !hit : hit;
       }
-      if (item.kind === "op") {
-        if (item.op === "from") {
-          if (item.negated) return !author || author !== item.value;
-          return Boolean(author) && author === item.value;
-        }
-        if (item.op === "to") {
-          return true;
-        }
-        if (item.op === "lang") {
-          if (!lang) return true;
-          return item.negated ? lang !== item.value : lang === item.value;
-        }
-        if (item.op === "filter") {
-          if (item.value === "replies" && typeof m.isReply === "boolean") {
-            return item.negated ? !m.isReply : m.isReply;
-          }
-          if (
-            (item.value === "retweets" || item.value === "nativeretweets") &&
-            typeof m.isRetweet === "boolean"
-          ) {
-            return item.negated ? !m.isRetweet : m.isRetweet;
-          }
-          if (item.value === "quote" && typeof m.isQuoted === "boolean") {
-            return item.negated ? !m.isQuoted : m.isQuoted;
-          }
-          return true;
-        }
-        return true;
+      if (it.op === "from") return o.ignoreFrom ? true : it.negated ? !author || author !== it.value : Boolean(author) && author === it.value;
+      if (it.op === "lang") return !langs.length ? true : it.negated ? !langs.includes(it.value) : langs.includes(it.value);
+      if (it.op === "filter") {
+        if (it.value === "replies" && typeof m.isReply === "boolean") return it.negated ? !m.isReply : m.isReply;
+        if ((it.value === "retweets" || it.value === "nativeretweets") && typeof m.isRetweet === "boolean") return it.negated ? !m.isRetweet : m.isRetweet;
+        if (it.value === "quote" && typeof m.isQuoted === "boolean") return it.negated ? !m.isQuoted : m.isQuoted;
       }
       return true;
-    }
-
-    function evalNode(node) {
-      if (node.type === "or") {
-        return node.branches.some((branch) => branch.every(evalItem));
-      }
-      return node.items.every(evalItem);
-    }
-
-    return evalNode(parsed.ast);
+    };
+    const evalItem = (it, top) => (it.kind === "group" ? evalNode(it.node, top) : o.recheckOnly && top && !it.negated && it.op !== "from" ? true : evalLeaf(it));
+    const evalNode = (n, top) => (n.type === "or" ? (o.recheckOnly ? true : n.branches.some((b) => b.every((it) => evalItem(it, false)))) : n.items.every((it) => evalItem(it, top)));
+    return evalNode(parsed.ast, true);
   }
 
   function isSafeHttpsUrl(raw, maxLen = MAX_URL_LEN) {
-    if (typeof raw !== "string" || !raw) return false;
     const limit = Number.isFinite(Number(maxLen)) ? Math.max(0, Number(maxLen)) : MAX_URL_LEN;
-    if (raw.length > limit) return false;
-    if (raw !== raw.trim()) return false;
-    if (CONTROL_OR_INVISIBLE_RE.test(raw)) return false;
-    const afterProto = raw.match(/^https:\/\//i);
-    if (!afterProto) return false;
-    const auth = raw.slice(afterProto[0].length).split(/[/?#]/)[0];
-    if (!auth || auth.includes("@")) return false;
+    if (typeof raw !== "string" || !raw || raw.length > limit || raw !== raw.trim()) return false;
+    if (/\s/.test(raw) || raw.includes("\\") || CONTROL_OR_INVISIBLE_RE.test(raw)) return false;
+    const proto = raw.match(/^https:\/\//i);
+    if (!proto) return false;
+    const auth = raw.slice(proto[0].length).split(/[/?#]/)[0];
+    if (!auth || auth.includes("@") || auth.includes(":") || auth.startsWith("[")) return false;
     try {
-      const parsed = new URL(raw);
-      if (parsed.protocol !== "https:") return false;
-      if (parsed.username || parsed.password) return false;
-      if (!parsed.hostname) return false;
-      return true;
-    } catch {
-      return false;
-    }
+      const p = new URL(raw);
+      return p.protocol === "https:" && !p.username && !p.password && !p.port && !isBlockedHost(p.hostname);
+    } catch { return false; }
   }
 
   function sanitizeTweetUrl(rawUrl) {
-    if (typeof rawUrl !== "string" || !rawUrl) {
-      return { tweetUrl: "", author: "" };
-    }
-    const match = rawUrl.trim().match(TWEET_URL_RE);
-    if (!match) return { tweetUrl: "", author: "" };
-    const author = match[1] || "";
-    const statusId = match[2];
-    return {
-      author,
-      tweetUrl: author
-        ? `https://x.com/${author}/status/${statusId}`
-        : `https://x.com/i/web/status/${statusId}`,
-    };
+    const m = typeof rawUrl === "string" ? rawUrl.trim().match(TWEET_URL_RE) : null;
+    if (!m) return { tweetUrl: "", author: "" };
+    return { author: m[1] || "", tweetUrl: m[1] ? `https://x.com/${m[1]}/status/${m[2]}` : `https://x.com/i/web/status/${m[2]}` };
   }
 
   function isFresh(publishedAtMs, maxAgeSec, nowMs = Date.now()) {
     const limit = Number(maxAgeSec);
     if (!Number.isFinite(limit) || limit <= 0) return true;
     if (!Number.isFinite(publishedAtMs)) return false;
-
-    const ageSec = (nowMs - publishedAtMs) / 1000;
-    return ageSec <= limit && ageSec >= -60;
+    const age = (nowMs - publishedAtMs) / 1000;
+    return age <= limit && age >= -60;
   }
 
   function formatAge(publishedAtMs, nowMs = Date.now()) {
     if (!Number.isFinite(publishedAtMs)) return "unknown age";
-    const diffSec = Math.max(0, Math.floor((nowMs - publishedAtMs) / 1000));
-    if (diffSec < 5) return "just now";
-    if (diffSec < 60) return `${diffSec}s ago`;
-    const diffMin = Math.floor(diffSec / 60);
-    if (diffMin < 60) return `${diffMin}m ago`;
-    const diffHr = Math.floor(diffMin / 60);
-    if (diffHr < 24) return `${diffHr}h ago`;
-    const diffDays = Math.floor(diffHr / 24);
-    return `${diffDays}d ago`;
+    const s = Math.max(0, Math.floor((nowMs - publishedAtMs) / 1000));
+    if (s < 5) return "just now";
+    if (s < 60) return `${s}s ago`;
+    const m = Math.floor(s / 60);
+    if (m < 60) return `${m}m ago`;
+    const h = Math.floor(m / 60);
+    return h < 24 ? `${h}h ago` : `${Math.floor(h / 24)}d ago`;
   }
 
   function formatCountdownShort(totalSec) {
     const sec = Math.max(0, Math.ceil(Number(totalSec) || 0));
     if (sec < 60) return `${sec}s`;
-    const mins = Math.floor(sec / 60);
     const rem = sec % 60;
-    return rem === 0 ? `${mins}m` : `${mins}m ${rem}s`;
+    return rem === 0 ? `${Math.floor(sec / 60)}m` : `${Math.floor(sec / 60)}m ${rem}s`;
   }
 
-  function matchesShowNewPostsLabel(label) {
-    if (typeof label !== "string") return false;
-    const trimmed = label.trim();
-    if (!trimmed || trimmed.length > 80) return false;
-    return SHOW_NEW_POSTS_RES.some((re) => re.test(trimmed));
-  }
+  const matchesShowNewPostsLabel = (label) => typeof label === "string" && Boolean(label.trim()) && label.trim().length <= 80 && SHOW_NEW_POSTS_RES.some((r) => r.test(label.trim()));
+  const isXErrorText = (text) => typeof text === "string" && Boolean(text) && X_ERROR_TEXT_RES.some((r) => r.test(text));
+  const isXLoginWallText = (text) => typeof text === "string" && Boolean(text) && X_LOGIN_WALL_RES.some((r) => r.test(text));
+  const isXNoResultsText = (text) => typeof text === "string" && Boolean(text) && NO_RESULTS_RE.test(text);
 
-  function isXErrorText(text) {
-    if (typeof text !== "string" || !text) return false;
-    return X_ERROR_TEXT_RES.some((re) => re.test(text));
-  }
-
-  function isXLoginWallText(text) {
-    if (typeof text !== "string" || !text) return false;
-    return X_LOGIN_WALL_RES.some((re) => re.test(text));
-  }
-
-  function computeSafeIntervalSec(
-    baseIntervalSec,
-    remaining,
-    resetEpochSec,
-    nowMs = Date.now()
-  ) {
-    const base = Math.max(
-      MIN_INTERVAL_SEC,
-      Number(baseIntervalSec) || DEFAULT_SETTINGS.intervalSec
-    );
-    if (Number.isFinite(remaining) && remaining <= 2 && !Number.isFinite(resetEpochSec)) {
-      return { backoffMs: 60000, intervalSec: Math.max(30, base) };
-    }
-    if (!Number.isFinite(remaining) || !Number.isFinite(resetEpochSec)) {
-      return { backoffMs: 0, intervalSec: base };
-    }
-
-    const secsUntilReset = Math.max(
-      0,
-      Math.ceil((resetEpochSec * 1000 - nowMs) / 1000)
-    );
-
-    if (remaining <= 2) {
-      return {
-        backoffMs: Math.min(900000, Math.max(60000, (secsUntilReset + 5) * 1000)),
-        intervalSec: Math.max(30, base),
-      };
-    }
-
-    const safeBudget = Math.max(1, remaining - 2);
-    const paced = Math.ceil(secsUntilReset / safeBudget);
-    return {
-      backoffMs: 0,
-      intervalSec: Math.max(base, Math.min(120, paced)),
-    };
+  function computeSafeIntervalSec(baseIntervalSec, remaining, resetEpochSec, nowMs = Date.now()) {
+    const base = Math.max(MIN_INTERVAL_SEC, Number(baseIntervalSec) || DEFAULT_SETTINGS.intervalSec);
+    if (Number.isFinite(remaining) && remaining <= 2 && !Number.isFinite(resetEpochSec)) return { backoffMs: 60000, intervalSec: Math.max(30, base) };
+    if (!Number.isFinite(remaining) || !Number.isFinite(resetEpochSec)) return { backoffMs: 0, intervalSec: base };
+    const secs = Math.max(0, Math.ceil((resetEpochSec * 1000 - nowMs) / 1000));
+    if (remaining <= 2) return { backoffMs: Math.min(900000, Math.max(60000, (secs + 5) * 1000)), intervalSec: Math.max(30, base) };
+    return { backoffMs: 0, intervalSec: Math.max(base, Math.min(120, Math.ceil(secs / Math.max(1, remaining - 2)))) };
   }
 
   function createSerialQueue() {
     let tail = Promise.resolve();
-    return function enqueue(fn) {
+    return (fn) => {
       const run = tail.then(fn, fn);
-      tail = run.then(
-        () => undefined,
-        () => undefined
-      );
+      tail = run.then(() => undefined, () => undefined);
       return run;
     };
   }
@@ -1964,58 +974,29 @@
     if (!seenMap || typeof seenMap !== "object") return out;
     const limit = Math.max(1, Number(maxEntries) || 1000);
     const entries = Object.entries(seenMap);
-
     if (entries.length > limit) {
       entries.sort((a, b) => {
+        const oa = Boolean(a[1] && typeof a[1] === "object" && a[1].status === "opened");
+        const ob = Boolean(b[1] && typeof b[1] === "object" && b[1].status === "opened");
+        if (oa !== ob) return ob ? 1 : -1;
         const ta = typeof a[1] === "number" ? a[1] : Number(a[1] && a[1].ts) || 0;
         const tb = typeof b[1] === "number" ? b[1] : Number(b[1] && b[1].ts) || 0;
         return tb - ta;
       });
     }
-
-    const count = Math.min(entries.length, limit);
-    for (let i = 0; i < count; i++) {
-      out[entries[i][0]] = entries[i][1];
-    }
+    for (let i = 0; i < Math.min(entries.length, limit); i++) out[entries[i][0]] = entries[i][1];
     return out;
   }
 
   return {
-    PRESETS,
-    DEFAULT_TARGET_PREFIX,
-    MIN_INTERVAL_SEC,
-    DEFAULT_SETTINGS,
-    normalizeTargetPrefix,
-    isShortLink,
-    withoutCode,
-    parseTargetPrefix,
-    parseTargetSpec,
-    getPresetByPrefix,
-    normalizeAliases,
-    textMentionsTargetHost,
-    validateQueryFilter,
-    normalizeQueryFilter,
-    buildSearchUrl,
-    isTargetSearchUrl,
-    isOwnSearchUrl,
-    isLatestSearchUrl,
-    ensureLatestSearchUrl,
-    matchTargetUrl,
-    matchTargetUrlDetailed,
-    extractTargetUrlsFromText,
-    sanitizeSnippet,
-    parseTextFilter,
-    matchesTextFilter,
-    isSafeHttpsUrl,
-    sanitizeTweetUrl,
-    isFresh,
-    formatAge,
-    formatCountdownShort,
-    matchesShowNewPostsLabel,
-    isXErrorText,
-    isXLoginWallText,
-    computeSafeIntervalSec,
-    createSerialQueue,
-    pruneSeenMap,
+    PRESETS, DEFAULT_TARGET_PREFIX, MIN_INTERVAL_SEC, DEFAULT_SETTINGS, CONTROL_OR_INVISIBLE_RE,
+    normalizeTargetPrefix, isShortLink, withoutCode, parseTargetPrefix, parseTargetSpec,
+    getPresetByPrefix, normalizeAliases, textMentionsTargetHost, validateQueryFilter,
+    normalizeQueryFilter, formatFilterForBluesky, buildSearchUrl, isTargetSearchUrl,
+    isOwnSearchUrl, isLatestSearchUrl, ensureLatestSearchUrl, matchTargetUrl,
+    matchTargetUrlDetailed, extractTargetUrlsFromText, sanitizeSnippet, parseTextFilter,
+    matchesTextFilter, isSafeHttpsUrl, sanitizeTweetUrl, isFresh, formatAge,
+    formatCountdownShort, matchesShowNewPostsLabel, isXErrorText, isXLoginWallText,
+    isXNoResultsText, computeSafeIntervalSec, createSerialQueue, pruneSeenMap,
   };
 });
