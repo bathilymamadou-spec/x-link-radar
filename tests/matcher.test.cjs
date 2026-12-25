@@ -557,4 +557,619 @@ describe("graphql-parser edge cases", () => {
     });
     assert.equal(tweets[0].publishedAt, original);
   });
+
+  it("detects authentication errors by code and message", () => {
+    for (const code of [32, 89, 215, 239]) {
+      assert.equal(GraphQL.hasAuthError({ errors: [{ code, message: "Err" }] }), true, `code ${code}`);
+    }
+    assert.equal(
+      GraphQL.hasAuthError({ errors: [{ code: 99, message: "Could not authenticate you" }] }),
+      true
+    );
+    assert.equal(
+      GraphQL.hasAuthError({ errors: [{ message: "Invalid or expired token." }] }),
+      true
+    );
+    assert.equal(
+      GraphQL.hasAuthError({ errors: [{ message: "Bad Authentication data." }] }),
+      true
+    );
+    assert.equal(GraphQL.hasAuthError({ errors: [{ code: 88, message: "Rate limit" }] }), false);
+    assert.equal(GraphQL.hasAuthError({ errors: [{ code: 34, message: "Not found" }] }), false);
+    assert.equal(GraphQL.hasAuthError(null), false);
+    assert.equal(GraphQL.hasAuthError({}), false);
+  });
+});
+
+describe("v1.2 presets, defaults, aliases, and target specs", () => {
+  it("exports locked DEFAULT_SETTINGS and 5 ordered PRESETS without discord.gg", () => {
+    assert.equal(Lib.DEFAULT_TARGET_PREFIX, "testflight.apple.com/join/");
+    assert.deepEqual(Lib.DEFAULT_SETTINGS, {
+      enabled: false,
+      targetPrefix: "testflight.apple.com/join/",
+      aliasPrefixes: [],
+      queryFilter: "",
+      intervalSec: 25,
+      maxAgeSec: 120,
+      autoOpen: true,
+      openInBackground: false,
+      pauseAfterAutoOpen: false,
+      soundEnabled: true,
+      notificationsEnabled: true,
+      ignoreQuoted: false,
+      sources: { x: true, bluesky: false },
+      savedRadars: [],
+    });
+
+    assert.deepEqual(
+      Lib.PRESETS.map((p) => p.id),
+      ["testflight", "claude", "luma", "forms", "partiful"]
+    );
+    assert.equal(Lib.PRESETS.some((p) => p.prefix.includes("discord.gg")), false);
+    assert.equal(Lib.PRESETS[0].subtitle, "iOS & macOS betas");
+    assert.equal(Lib.PRESETS[0].filterHint, "camera, AI, macOS");
+    assert.equal(Lib.PRESETS[1].subtitle, "7-day Pro trials");
+    assert.deepEqual(Lib.PRESETS[2].aliases, ["luma.com/"]);
+    assert.equal(Lib.PRESETS[2].minTokenLen, 3);
+    assert.equal(Lib.PRESETS[2].reservedTokens instanceof Set, true);
+    for (const word of [
+      "discover", "create", "signin", "pricing", "about", "help", "home",
+      "events", "calendar", "explore", "user", "ios", "android", "blog",
+      "terms", "privacy", "login", "signup", "pro", "api",
+    ]) {
+      assert.equal(Lib.PRESETS[2].reservedTokens.has(word), true, word);
+    }
+    assert.equal(Lib.PRESETS[3].suffix, "/viewform");
+    assert.equal(Lib.PRESETS[3].maxTokenLen, 256);
+    assert.equal(Lib.PRESETS[4].filterHint, "NYC, from:@host");
+
+    assert.equal(Lib.getPresetByPrefix("lu.ma/").id, "luma");
+    assert.equal(Lib.getPresetByPrefix("https://www.luma.com").id, "luma");
+    assert.equal(Lib.getPresetByPrefix("docs.google.com/forms/d/e/").id, "forms");
+    assert.equal(Lib.getPresetByPrefix("discord.gg/"), null);
+  });
+
+  it("normalizes aliases (max 4, distinct, valid, non-shortener, same mode)", () => {
+    assert.deepEqual(
+      Lib.normalizeAliases(
+        [
+          "lu.ma/",
+          "https://www.luma.com/",
+          "LUMA.COM",
+          "t.co/",
+          "google.com/url",
+          "a.example/",
+          "b.example/x",
+          "c.example/y?code=",
+          "d.example/",
+          "e.example/",
+        ],
+        "lu.ma/"
+      ),
+      ["luma.com/", "a.example/", "b.example/x/", "d.example/"]
+    );
+    assert.deepEqual(Lib.normalizeAliases("not-an-array", "lu.ma/"), []);
+    assert.deepEqual(Lib.normalizeAliases(["luma.com/"], "localhost"), []);
+  });
+
+  it("builds parseTargetSpec without silently enabling aliases", () => {
+    const specNoAlias = Lib.parseTargetSpec("lu.ma/");
+    assert.deepEqual(specNoAlias.prefixes, ["lu.ma/"]);
+    assert.deepEqual(specNoAlias.hosts, ["lu.ma"]);
+    assert.equal(specNoAlias.minTokenLen, 3);
+    assert.equal(specNoAlias.reservedTokens.has("discover"), true);
+
+    const specAlias = Lib.parseTargetSpec("lu.ma/", { aliasPrefixes: ["luma.com/"] });
+    assert.deepEqual(specAlias.prefixes, ["lu.ma/", "luma.com/"]);
+    assert.deepEqual(specAlias.hosts, ["lu.ma", "luma.com"]);
+    assert.equal(specAlias.canonicalPrefix, "lu.ma/");
+
+    assert.equal(Lib.textMentionsTargetHost("Event at luma.com/sf1", "lu.ma/"), false);
+    assert.equal(
+      Lib.textMentionsTargetHost("Event at luma.com/sf1", "lu.ma/", { aliasPrefixes: ["luma.com/"] }),
+      true
+    );
+  });
+});
+
+describe("v1.2 flexible URL matching and security hardening", () => {
+  it("supports long tokens up to 256 chars, Google Forms suffix, multi-segment paths, and trailing } / `", () => {
+    const tok120 = `1FAIpQLSe${"Ab9_".repeat(27)}Ab9`;
+    assert.equal(tok120.length, 120);
+    assert.equal(Lib.withoutCode(`https://docs.google.com/forms/d/e/${tok120}`), "docs.google.com/forms/d/e/");
+
+    const tok256 = `1FAIpQLSe${"a".repeat(247)}`;
+    assert.equal(tok256.length, 256);
+    assert.equal(
+      Lib.matchTargetUrl(`https://docs.google.com/forms/d/e/${tok256}/viewform?usp=sf_link`, "docs.google.com/forms/d/e/").token,
+      tok256
+    );
+    assert.equal(
+      Lib.matchTargetUrl(`https://docs.google.com/forms/d/e/${tok256}x/viewform`, "docs.google.com/forms/d/e/"),
+      null
+    );
+
+    const formWithSuffix = Lib.matchTargetUrlDetailed(
+      `https://docs.google.com/forms/d/e/${tok120}/viewform?usp=header`,
+      "docs.google.com/forms/d/e/"
+    );
+    const formNoSuffix = Lib.matchTargetUrlDetailed(
+      `https://docs.google.com/forms/d/e/${tok120}`,
+      "docs.google.com/forms/d/e/"
+    );
+    assert.deepEqual(formWithSuffix, {
+      token: tok120,
+      key: `docs.google.com/forms/d/e/${tok120}`,
+      url: `https://docs.google.com/forms/d/e/${tok120}/viewform`,
+      matchedPrefix: "docs.google.com/forms/d/e/",
+    });
+    assert.equal(formNoSuffix.key, formWithSuffix.key);
+    assert.equal(formNoSuffix.url, formWithSuffix.url);
+    assert.equal(
+      Lib.matchTargetUrl(`https://docs.google.com/forms/d/e/${tok120}/edit`, "docs.google.com/forms/d/e/"),
+      null
+    );
+
+    assert.deepEqual(
+      Lib.matchTargetUrl("https://github.com/openai/whisper", "github.com/", {
+        minSegments: 2,
+        maxSegments: 2,
+      }),
+      {
+        token: "openai/whisper",
+        key: "github.com/openai/whisper",
+        url: "https://github.com/openai/whisper",
+      }
+    );
+    assert.equal(
+      Lib.matchTargetUrl("https://github.com/openai/whisper/issues/12", "github.com/", {
+        minSegments: 2,
+        maxSegments: 2,
+      }),
+      null
+    );
+    assert.equal(
+      Lib.matchTargetUrl("https://github.com/onlyone", "github.com/", {
+        minSegments: 2,
+        maxSegments: 2,
+      }),
+      null
+    );
+    assert.equal(
+      Lib.matchTargetUrl("https://claude.ai/referral/Yf0pTAqtQw}", "claude.ai/referral/").token,
+      "Yf0pTAqtQw"
+    );
+    assert.equal(
+      Lib.matchTargetUrl("https://claude.ai/referral/Yf0pTAqtQw`", "claude.ai/referral/").token,
+      "Yf0pTAqtQw"
+    );
+
+    // Exact backward-compatible key shapes.
+    assert.deepEqual(
+      Object.keys(Lib.parseTargetPrefix("claude.ai/referral/")).sort(),
+      ["host", "path", "prefix", "queryParam", "staticParams"]
+    );
+    assert.deepEqual(
+      Object.keys(Lib.matchTargetUrl("https://claude.ai/referral/Yf0pTAqtQw", "claude.ai/referral/")).sort(),
+      ["key", "token", "url"]
+    );
+
+    // extractTargetUrlsFromText with suffix, truncation, extra segment rejection, and multi-segment paths.
+    assert.deepEqual(
+      Lib.extractTargetUrlsFromText(
+        [
+          `https://docs.google.com/forms/d/e/${tok120}/viewform?usp=sf_link&sig=abc9`,
+          `https://docs.google.com/forms/d/e/${tok120}/viewfo\u2026`,
+          `https://docs.google.com/forms/d/e/${tok120}/edit`,
+        ].join(" "),
+        "docs.google.com/forms/d/e/"
+      ),
+      [
+        {
+          token: tok120,
+          key: `docs.google.com/forms/d/e/${tok120}`,
+          url: `https://docs.google.com/forms/d/e/${tok120}/viewform?sig=abc9`,
+        },
+      ]
+    );
+    assert.deepEqual(
+      Lib.extractTargetUrlsFromText(
+        "Repo https://github.com/openai/whisper and issue https://github.com/openai/whisper/issues/12",
+        "github.com/",
+        { minSegments: 2, maxSegments: 2 }
+      ),
+      [
+        {
+          token: "openai/whisper",
+          key: "github.com/openai/whisper",
+          url: "https://github.com/openai/whisper",
+        },
+      ]
+    );
+  });
+
+  it("enforces opt-in minTokenLen 3 with stopwords, repeated chars, placeholders, and reservedTokens", () => {
+    assert.equal(Lib.matchTargetUrl("https://lu.ma/sf1", "lu.ma/").token, "sf1");
+    assert.equal(Lib.matchTargetUrl("https://lu.ma/ai", "lu.ma/"), null);
+    for (const bad of ["the", "api", "faq", "pro", "aaa", "discover", "pricing", "login", "beta", "demo"]) {
+      assert.equal(Lib.matchTargetUrl(`https://lu.ma/${bad}`, "lu.ma/"), null, bad);
+    }
+    // Custom prefix keeps minTokenLen 4 by default.
+    assert.equal(Lib.matchTargetUrl("https://example.com/e/sf1", "example.com/e/"), null);
+    assert.equal(Lib.matchTargetUrl("https://example.com/e/sf1", "example.com/e/", { minTokenLen: 3 }).token, "sf1");
+
+    // Alias canonicalization to primary prefix.
+    const detailed = Lib.matchTargetUrlDetailed("https://luma.com/sf1", "lu.ma/", {
+      aliasPrefixes: ["luma.com/"],
+    });
+    assert.deepEqual(detailed, {
+      token: "sf1",
+      key: "lu.ma/sf1",
+      url: "https://lu.ma/sf1",
+      matchedPrefix: "luma.com/",
+    });
+    assert.equal(Lib.matchTargetUrl("https://luma.com/sf1", "lu.ma/"), null);
+    assert.deepEqual(
+      Lib.extractTargetUrlsFromText("Drop https://lu.ma/sf1 and https://luma.com/sf1 and https://luma.com/ny2", "lu.ma/", {
+        aliasPrefixes: ["luma.com/"],
+      }),
+      [
+        { token: "sf1", key: "lu.ma/sf1", url: "https://lu.ma/sf1" },
+        { token: "ny2", key: "lu.ma/ny2", url: "https://lu.ma/ny2" },
+      ]
+    );
+  });
+
+  it("rejects traversal, encoded slashes/dots, backslashes, userinfo, ports, local TLDs, and redirectors", () => {
+    for (const badPrefix of [
+      "app.localhost/join/",
+      "printer.local/join/",
+      "corp.internal/join/",
+      "1.1.in-addr.arpa/join/",
+      "router.home.arpa/join/",
+      "google.com/url",
+      "https://www.google.com/url?q=",
+      "l.facebook.com/l.php?u=",
+      "youtube.com/redirect",
+      "safelinks.protection.outlook.com/",
+      "nam10.safelinks.protection.outlook.com/",
+      "example.com/a%2fb/",
+      "example.com/a\\b/",
+      "example.com/../join/",
+    ]) {
+      assert.equal(Lib.normalizeTargetPrefix(badPrefix), "", badPrefix);
+    }
+    assert.equal(Lib.isShortLink("https://google.com/url?q=https://example.com"), true);
+    assert.equal(Lib.isShortLink("https://l.facebook.com/l.php?u=x"), true);
+    assert.equal(Lib.isShortLink("https://youtube.com/redirect?q=x"), true);
+    assert.equal(Lib.isShortLink("https://nam11.safelinks.protection.outlook.com/?url=x"), true);
+    assert.equal(Lib.isShortLink("https://docs.google.com/forms/d/e/"), false);
+
+    for (const badUrl of [
+      "https://claude.ai/referral/AbCd..12",
+      "https://claude.ai/referral/AbCd%2e12",
+      "https://claude.ai/referral/AbCd%2f12",
+      "https://claude.ai/referral/AbCd%5c12",
+      "https://claude.ai/referral/AbCd\\12",
+      "https://user:pass@claude.ai/referral/AbCd1234",
+      "https://@claude.ai/referral/AbCd1234",
+      "https://claude.ai:443/referral/AbCd1234",
+      "https://claude.ai/referral/AbCd\u202E1234",
+      "https://claude.ai/referral/AbCd\u200B1234",
+    ]) {
+      assert.equal(Lib.matchTargetUrl(badUrl, "claude.ai/referral/"), null, badUrl);
+    }
+  });
+
+  it("strips tracking/redirect/arbitrary params, keeps allowlisted params sorted & capped, and protects dedup key", () => {
+    const matched = Lib.matchTargetUrl(
+      "https://partiful.com/e/AbCd1234?utm_source=tw&utm=1&fbclid=1&fb=2&rand=999&redirect=https://evil.com&redirect_uri=x&next=/a&url=https://e.com&goto=1&return_to=1&continue=1&dest=1&destination=1&target=1&callback=1&to=1&r=1&u=1&link=1&forward=1&out=1&sig=good1&code=VIP9&s=20&t=99",
+      "partiful.com/e/"
+    );
+    assert.deepEqual(matched, {
+      token: "AbCd1234",
+      key: "partiful.com/e/AbCd1234",
+      url: "https://partiful.com/e/AbCd1234?code=VIP9&sig=good1",
+    });
+
+    // Rejects dangerous schemes in allowlisted params.
+    const badVal = Lib.matchTargetUrl(
+      "https://partiful.com/e/AbCd1234?sig=https://evil.com&pwd=//evil.com&tk=javascript:1&auth=data:text/html,hi&exp=ok1",
+      "partiful.com/e/"
+    );
+    assert.equal(badVal.url, "https://partiful.com/e/AbCd1234?exp=ok1");
+
+    // Caps kept params at 8 and enforces <= 256 char values.
+    const many = Array.from({ length: 12 }, (_, i) => `k${String(i).padStart(2, "0")}=v${i}`).join("&");
+    const capped = Lib.matchTargetUrl(
+      `https://example.com/invite/AbCd1234?${many}&sig=${"a".repeat(257)}`,
+      "example.com/invite/",
+      { keepParams: Array.from({ length: 12 }, (_, i) => `k${String(i).padStart(2, "0")}`) }
+    );
+    const cappedParams = Array.from(new URL(capped.url).searchParams.keys());
+    assert.equal(cappedParams.length, 8);
+    assert.deepEqual(cappedParams, ["k00", "k01", "k02", "k03", "k04", "k05", "k06", "k07"]);
+    assert.equal(capped.key, "example.com/invite/AbCd1234");
+
+    // Enforces <= 1024 char canonical URL cap.
+    const longKeep = ["k1", "k2", "k3", "k4"];
+    const longVals = longKeep.map((k) => `${k}=${"x".repeat(250)}`).join("&");
+    assert.equal(
+      Lib.matchTargetUrl(`https://example.com/invite/AbCd1234?${longVals}`, "example.com/invite/", {
+        keepParams: longKeep,
+      }),
+      null
+    );
+
+    // Caps extracted matches at 50 per text block.
+    const block = Array.from({ length: 75 }, (_, i) => `https://claude.ai/referral/Code${i}Ab`).join(" ");
+    assert.equal(Lib.extractTargetUrlsFromText(block, "claude.ai/referral/").length, 50);
+  });
+
+  it("handles 25KB adversarial ReDoS inputs in under 50ms", () => {
+    const inputs = [
+      `https://e.com/r?code=${"!".repeat(25000)}a`,
+      `https://claude.ai/referral/${"a/".repeat(12500)}`,
+      `${"claude.ai/referral/".repeat(1300)}AbCd1234`,
+      `https://docs.google.com/forms/d/e/${"a".repeat(25000)}/viewform`,
+    ];
+    for (const input of inputs) {
+      const start = performance.now();
+      Lib.matchTargetUrl(input, "docs.google.com/forms/d/e/");
+      Lib.extractTargetUrlsFromText(input, "claude.ai/referral/");
+      Lib.extractTargetUrlsFromText(input, "e.com/r?code=");
+      const elapsed = performance.now() - start;
+      assert.ok(elapsed < 50, `took ${elapsed.toFixed(1)}ms`);
+    }
+  });
+});
+
+describe("v1.2 queryFilter and hardened search URL checks", () => {
+  it("validates allowed syntax and rejects dangerous/malformed operators", () => {
+    assert.deepEqual(Lib.validateQueryFilter(""), { ok: true, value: "", error: "" });
+    assert.deepEqual(
+      Lib.validateQueryFilter('  (Paris OR SF)  "demo day" #ai $AAPL from:@Host -from:Spam lang:EN filter:links min_faves:5  '),
+      {
+        ok: true,
+        value: '(Paris OR SF) "demo day" #ai $AAPL from:host -from:spam lang:en filter:links min_faves:5',
+        error: "",
+      }
+    );
+    assert.equal(Lib.validateQueryFilter("14:30 beta").ok, true);
+    assert.equal(Lib.validateQueryFilter("a or b").ok, true);
+    assert.equal(Lib.normalizeQueryFilter("  AI   macOS "), "AI macOS");
+    assert.equal(Lib.normalizeQueryFilter("since:2025-01-01"), "");
+
+    for (const bad of [
+      "a".repeat(201),
+      "t1 t2 t3 t4 t5 t6 t7 t8 t9 t10 t11 t12 t13",
+      "AI\u202Ebeta",
+      "AI\u200Bbeta",
+      "AI\nbeta",
+      '"unbalanced',
+      "(Paris OR SF",
+      "Paris OR SF)",
+      "()",
+      "OR Paris",
+      "Paris OR",
+      "since:2026-01-01",
+      "until:2026-12-31",
+      "since_time:123",
+      "until_time:123",
+      "since_id:123",
+      "max_id:123",
+      "within_time:1d",
+      "url:evil.com",
+      "domain:evil.com",
+      "site:evil.com",
+      "near:Paris",
+      "within:10km",
+      "geocode:1,2,3",
+      "http://evil.com",
+      "https://evil.com",
+      "unknownop:foo",
+      "filter:unsafe_flag",
+      "from:bad-handle!",
+      "lang:english",
+      "-min_faves:10",
+    ]) {
+      assert.equal(Lib.validateQueryFilter(bad).ok, false, bad);
+    }
+  });
+
+  it("builds byte-identical v1.1 URLs when empty, parenthesizes filters, and strictly locks isOwnSearchUrl", () => {
+    assert.equal(
+      Lib.buildSearchUrl("claude.ai/referral/"),
+      "https://x.com/search?q=https%3A%2F%2Fclaude.ai%2Freferral%2F&src=typed_query&f=live"
+    );
+    assert.equal(
+      Lib.buildSearchUrl("example.com/redeem?campaign=x&code="),
+      "https://x.com/search?q=example.com%2Fredeem%3Fcampaign%3Dx%26code%3D&src=typed_query&f=live"
+    );
+
+    const filtered = Lib.buildSearchUrl("lu.ma/", "Paris OR SF", { aliasPrefixes: ["luma.com/"] });
+    assert.equal(
+      new URL(filtered).searchParams.get("q"),
+      "(https://lu.ma/ OR https://luma.com/) (Paris OR SF)"
+    );
+    assert.ok(new URL(filtered).searchParams.get("q").length <= 480);
+    assert.equal(Lib.isTargetSearchUrl(filtered, "lu.ma/", { aliasPrefixes: ["luma.com/"] }), true);
+    assert.equal(Lib.isOwnSearchUrl(filtered, "lu.ma/", "Paris OR SF", { aliasPrefixes: ["luma.com/"] }), true);
+    assert.equal(Lib.isOwnSearchUrl(filtered, "lu.ma/", "", { aliasPrefixes: ["luma.com/"] }), false);
+    assert.equal(Lib.isOwnSearchUrl(filtered, "lu.ma/", "Paris OR SF"), false);
+
+    const singleFiltered = Lib.buildSearchUrl("testflight.apple.com/join/", "AI");
+    assert.equal(
+      new URL(singleFiltered).searchParams.get("q"),
+      "(https://testflight.apple.com/join/) (AI)"
+    );
+
+    // Rejects tampered protocols, ports, userinfo, negated prefixes, PF/LF, duplicates, unknown params.
+    const base = Lib.buildSearchUrl("claude.ai/referral/");
+    for (const bad of [
+      base.replace("https://", "http://"),
+      "https://user:pass@x.com/search?q=https%3A%2F%2Fclaude.ai%2Freferral%2F&src=typed_query&f=live",
+      "https://x.com:443/search?q=https%3A%2F%2Fclaude.ai%2Freferral%2F&src=typed_query&f=live",
+      "https://x.com/search?q=-https%3A%2F%2Fclaude.ai%2Freferral%2F&src=typed_query&f=live",
+      "https://x.com/search?q=-(https%3A%2F%2Fclaude.ai%2Freferral%2F)&src=typed_query&f=live",
+      "https://x.com/search?q=evil.com%2Fclaude.ai%2Freferral%2F&src=typed_query&f=live",
+      `${base}&pf=on`,
+      `${base}&PF=1`,
+      `${base}&lf=on`,
+      `${base}&LF=1`,
+      `${base}&extra=1`,
+      `${base}&f=top`,
+      `${base}&q=https%3A%2F%2Fclaude.ai%2Freferral%2F`,
+    ]) {
+      assert.equal(Lib.isOwnSearchUrl(bad, "claude.ai/referral/"), false, bad);
+    }
+    assert.equal(
+      Lib.isTargetSearchUrl("https://x.com/search?q=-https%3A%2F%2Fclaude.ai%2Freferral%2F&f=live", "claude.ai/referral/"),
+      false
+    );
+    assert.equal(
+      Lib.isTargetSearchUrl("https://x.com/search?q=evil.com%2Fclaude.ai%2Freferral%2F&f=live", "claude.ai/referral/"),
+      false
+    );
+    assert.equal(
+      Lib.isLatestSearchUrl(filtered, "lu.ma/", { aliasPrefixes: ["luma.com/"] }),
+      true
+    );
+    const lumaTop = "https://x.com/search?q=https%3A%2F%2Fluma.com%2F&src=typed_query";
+    assert.equal(Lib.isLatestSearchUrl(lumaTop, "lu.ma/", { aliasPrefixes: ["luma.com/"] }), false);
+    assert.equal(
+      new URL(Lib.ensureLatestSearchUrl(lumaTop, "lu.ma/", "Paris", { aliasPrefixes: ["luma.com/"] })).searchParams.get("f"),
+      "live"
+    );
+  });
+});
+
+describe("v1.2 snippets, text filter, isSafeHttpsUrl, and 13-locale helpers", () => {
+  it("sanitizes snippets including ZWJ, bidi, controls, combining marks, entities, URLs, and code-point truncation", () => {
+    const dirty = "A\u200DB\u202E\u200B\uFEFF\u00AD\u034F\u061C\u0000\nhello\te\u0301\u0302\u0303\u0304 &amp; &lt;b&gt; &amp;lt; https://t.co/abc123 lu.ma/sf1 🎉";
+    const clean = Lib.sanitizeSnippet(dirty, {
+      maxLen: 140,
+      decodeEntities: true,
+      stripUrls: true,
+      stripTargetUrls: ["lu.ma/sf1"],
+    });
+    assert.equal(clean, "AB hello e\u0301\u0302 & <b> &lt; 🎉");
+
+    const truncated = Lib.sanitizeSnippet("🚀".repeat(20), { maxLen: 10 });
+    assert.equal(Array.from(truncated).length, 10);
+    assert.equal(truncated.endsWith("…"), true);
+
+    const wordCut = Lib.sanitizeSnippet("super awesome testflight camera beta link dropping right now", { maxLen: 26 });
+    assert.equal(wordCut.endsWith("…"), true);
+    assert.ok(Array.from(wordCut).length <= 26);
+  });
+
+  it("parses and matches text filters with Unicode word boundaries and exclusion overrides", () => {
+    const parsed = Lib.parseTextFilter('AI -spam (Paris OR SF) from:@Host -from:bot lang:en filter:links');
+    assert.deepEqual(parsed.includeTerms, ["ai"]);
+    assert.deepEqual(parsed.excludeTerms, ["spam"]);
+    assert.deepEqual(parsed.orGroups, [["paris", "sf"]]);
+    assert.deepEqual(parsed.fromHandles, ["host"]);
+    assert.deepEqual(parsed.excludeHandles, ["bot"]);
+    assert.equal(parsed.lang, "en");
+    assert.deepEqual(parsed.filterFlags, ["links"]);
+
+    assert.equal(
+      Lib.matchesTextFilter({ author: "host", text: "New AI demo in Paris! https://lu.ma/sf1" }, 'AI -spam (Paris OR SF) from:@host'),
+      true
+    );
+    // Short word boundary ("air" must not match "ai").
+    assert.equal(
+      Lib.matchesTextFilter({ author: "host", text: "Fresh air in Paris" }, "ai"),
+      false
+    );
+    // Empty author fails positive from:.
+    assert.equal(
+      Lib.matchesTextFilter({ author: "", text: "AI meetup" }, "from:host"),
+      false
+    );
+    // Exclusions override includes/OR.
+    assert.equal(
+      Lib.matchesTextFilter({ author: "host", text: "AI Paris spam" }, "AI -spam (Paris OR SF)"),
+      false
+    );
+    // -test must not strip testflight.apple.com URLs.
+    assert.equal(
+      Lib.matchesTextFilter({ author: "dev", text: "Beta invite https://testflight.apple.com/join/AbCd1234" }, "-test"),
+      true
+    );
+    // Negated term inside OR only negates its own branch.
+    assert.equal(
+      Lib.matchesTextFilter({ author: "dev", text: "beta spam" }, "(-spam OR beta)"),
+      true
+    );
+  });
+
+  it("validates isSafeHttpsUrl strictly", () => {
+    assert.equal(Lib.isSafeHttpsUrl("https://testflight.apple.com/join/AbCd1234"), true);
+    assert.equal(Lib.isSafeHttpsUrl("http://testflight.apple.com/join/AbCd1234"), false);
+    assert.equal(Lib.isSafeHttpsUrl("https://user:pass@example.com/"), false);
+    assert.equal(Lib.isSafeHttpsUrl("https://example.com/\u202Eabc"), false);
+    assert.equal(Lib.isSafeHttpsUrl(" https://example.com/"), false);
+    assert.equal(Lib.isSafeHttpsUrl("https://example.com/" + "a".repeat(2050)), false);
+    assert.equal(Lib.isSafeHttpsUrl("javascript:alert(1)"), false);
+  });
+
+  it("matches 13-locale show-new-posts, error, and login-wall labels", () => {
+    for (const label of [
+      "Show 1,234 new posts",
+      "Afficher 3 nouveaux posts",
+      "Mostrar 5 posts nuevos",
+      "Mostrar 4 publicações novas",
+      "3 neue Posts anzeigen",
+      "Mostra 2 nuovi post",
+      "5件のポストを表示",
+      "게시물 5개 보기",
+      "显示 5 条帖子",
+      "顯示 3 則新貼文",
+      "عرض 4 منشورات جديدة",
+      "Показать 5 новых постов",
+      "3 yeni gönderi göster",
+      "Toon 2 nieuwe posts",
+    ]) {
+      assert.equal(Lib.matchesShowNewPostsLabel(label), true, label);
+    }
+
+    for (const err of [
+      "Something went wrong. Try reloading.",
+      "Une erreur s’est produite.",
+      "Algo salió mal. Intenta recargar.",
+      "Algo deu errado. Tente recarregar.",
+      "Etwas ist schiefgelaufen. Versuche, neu zu laden.",
+      "Qualcosa è andato storto. Prova a ricaricare.",
+      "問題が発生しました",
+      "문제가 발생했습니다",
+      "出错了",
+      "حدث خطأ ما",
+      "Что-то пошло не так",
+      "Bir şeyler ters gitti",
+      "Er is iets misgegaan. Probeer opnieuw te laden.",
+    ]) {
+      assert.equal(Lib.isXErrorText(err), true, err);
+    }
+
+    for (const wall of [
+      "Sign in to X",
+      "Connectez-vous à X",
+      "Inicia sesión en X",
+      "Entrar no X",
+      "Bei X anmelden",
+      "Accedi a X",
+      "Xにログイン",
+      "X에 로그인",
+      "登录 X",
+      "تسجيل الدخول إلى X",
+      "Войдите в X",
+      "X’e giriş yap",
+      "Log in bij X",
+    ]) {
+      assert.equal(Lib.isXLoginWallText(wall), true, wall);
+    }
+    assert.equal(Lib.isXLoginWallText("Fresh beta: https://testflight.apple.com/join/AbCd1234"), false);
+  });
 });
