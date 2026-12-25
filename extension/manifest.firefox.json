@@ -1,8 +1,9 @@
 {
   "manifest_version": 3,
   "name": "X Link Radar",
-  "version": "1.1.0",
-  "description": "Watches X search and opens fresh invite and referral links as soon as they're posted.",
+  "version": "1.2.0",
+  "description": "Watches X for fresh Claude passes, TestFlight betas, Luma events, and invite links the moment they're posted.",
+  "homepage_url": "https://github.com/bathilymamadou-spec/x-link-radar",
   "permissions": [
     "storage",
     "notifications",
@@ -32,6 +33,7 @@
   "background": {
     "scripts": [
       "src/lib/matcher.js",
+      "src/lib/chime.js",
       "src/background.js"
     ]
   },
@@ -63,7 +65,12 @@
   "browser_specific_settings": {
     "gecko": {
       "id": "x-link-radar@bathilymamadou-spec",
-      "strict_min_version": "128.0"
+      "strict_min_version": "140.0",
+      "data_collection_permissions": {
+        "required": [
+          "none"
+        ]
+      }
     }
   }
 }

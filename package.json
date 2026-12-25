@@ -1,11 +1,13 @@
 {
   "name": "x-link-radar",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
-  "description": "Watches X search and opens fresh invite and referral links as soon as they're posted.",
+  "description": "Watches X search for fresh Claude passes, TestFlight betas, Luma events, and invite links the moment they're posted.",
   "license": "MIT",
   "scripts": {
     "test": "node --test tests/*.test.cjs",
-    "check": "node --check extension/src/background.js && node --check extension/src/content.js && node --check extension/src/main-hook.js && node --check extension/src/offscreen.js && node --check extension/src/popup.js && node --check extension/src/lib/matcher.js && node --check extension/src/lib/graphql-parser.js"
+    "check": "node --check extension/src/background.js && node --check extension/src/content.js && node --check extension/src/main-hook.js && node --check extension/src/offscreen.js && node --check extension/src/popup.js && node --check extension/src/lib/matcher.js && node --check extension/src/lib/graphql-parser.js && node --check extension/src/lib/chime.js && node --check scripts/pack.cjs",
+    "pack": "node scripts/pack.cjs",
+    "pack:check": "node scripts/pack.cjs --check"
   }
 }

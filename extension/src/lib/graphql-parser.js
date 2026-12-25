@@ -47,6 +47,10 @@
     return Boolean(getTargetApiEndpoint(url));
   }
 
+  const AUTH_ERROR_CODES = new Set([32, 89, 215, 239]);
+  const AUTH_ERROR_MESSAGE_RE =
+    /could not authenticate|invalid or expired token|bad authentication/i;
+
   function hasRateLimitError(payload) {
     if (!payload || typeof payload !== "object" || !Array.isArray(payload.errors)) {
       return false;
@@ -55,6 +59,18 @@
       if (!err || typeof err !== "object") return false;
       if (Number(err.code) === 88) return true;
       return /rate limit/i.test(String(err.message || ""));
+    });
+  }
+
+  function hasAuthError(payload) {
+    if (!payload || typeof payload !== "object" || !Array.isArray(payload.errors)) {
+      return false;
+    }
+    return payload.errors.some((err) => {
+      if (!err || typeof err !== "object") return false;
+      const code = Number(err.code);
+      if (Number.isFinite(code) && AUTH_ERROR_CODES.has(code)) return true;
+      return AUTH_ERROR_MESSAGE_RE.test(String(err.message || ""));
     });
   }
 
@@ -378,6 +394,7 @@
     getTargetApiEndpoint,
     isTargetApiUrl,
     hasRateLimitError,
+    hasAuthError,
     parseSearchResponse,
   };
 });

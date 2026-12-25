@@ -8,1173 +8,1018 @@ const Lib = globalThis.XLinkRadarLib;
 const IS_FIREFOX = chrome.runtime.getURL("").startsWith("moz-extension:");
 const WATCHDOG_ALARM = "watchdog";
 const OFFSCREEN_URL = chrome.runtime.getURL("src/offscreen.html");
-const MAX_HISTORY = 50;
-const MAX_OPENS_PER_MIN = 2;
-const MAX_OPENS_PER_HOUR = 20;
-const AUTHOR_OPEN_GAP_MS = 600000;
-const MAX_NOTIFS_PER_MIN = 3;
-const MIN_CHIME_GAP_MS = 3000;
-const MAX_COOLDOWN_MS = 900000;
-const MIN_COOLDOWN_MS = 60000;
-const DOM_BACKOFF_SEC = [90, 180, 360, 600];
-const HTTP_BACKOFF_SEC = [120, 240, 480, 900];
+const X_ORIGINS = ["https://x.com/*", "https://twitter.com/*"];
+const X_SEARCH_PATTERNS = ["https://x.com/search*", "https://twitter.com/search*"];
 
-const processingKeys = new Set();
+const MAX_HISTORY = 50, MAX_FILTERS_BY_PREFIX = 10;
+const MAX_OPENS_PER_MIN = 2, MAX_OPENS_PER_HOUR = 20, AUTHOR_OPEN_GAP_MS = 600000;
+const MAX_NOTIFS_PER_MIN = 3, MIN_CHIME_GAP_MS = 3000, MAX_COOLDOWN_MS = 900000, MIN_COOLDOWN_MS = 60000;
+const NOTIF_TTL_MS = 600000, MAX_NOTIF_TARGETS = 30;
+const DOM_BACKOFF_SEC = [90, 180, 360, 600], HTTP_BACKOFF_SEC = [120, 240, 480, 900];
+const STRIP_UNSAFE_RE = new RegExp(Lib.CONTROL_OR_INVISIBLE_RE.source, "g");
+const UNAUTH = Object.freeze({ ok: false, reason: "unauthorized" });
+
+const LOCAL_DEFAULTS = {
+  settings: Lib.DEFAULT_SETTINGS, filtersByPrefix: {}, seenCodes: {}, history: [], rateLimitedUntil: 0, started: false,
+};
+const SESSION_DEFAULTS = {
+  watchedTabId: null, lastHeartbeatAt: 0, nextReloadAt: 0, sessionHits: 0, consecutiveErrors: 0,
+  openTimes: [], notifTimes: [], lastChimeAt: 0, authRequired: false, lastAutoPausedToken: "",
+};
+
 const enqueueMutation = Lib.createSerialQueue();
+const enqueueNotifOp = Lib.createSerialQueue();
 let creatingOffscreenPromise = null;
 
 // Content scripts go through messages; they never need direct storage access.
-if (typeof chrome.storage.local.setAccessLevel === "function") {
-  chrome.storage.local
-    .setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" })
-    .catch(() => {});
+for (const area of [chrome.storage?.local, chrome.storage?.session]) {
+  if (typeof area?.setAccessLevel === "function") {
+    area.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" }).catch(() => {});
+  }
 }
 
-function clampNumber(val, min, max, fallback) {
+const stripUnsafe = (val) => (typeof val === "string" ? val.replace(STRIP_UNSAFE_RE, "") : "");
+const isPlainObj = (v) => Boolean(v && typeof v === "object" && !Array.isArray(v));
+const getTargetOpts = (s) => ({ aliasPrefixes: Array.isArray(s?.aliasPrefixes) ? s.aliasPrefixes : [] });
+const querySig = (s) => JSON.stringify([s.targetPrefix, s.aliasPrefixes, s.queryFilter]);
+const pickBackoffMs = (schedule, errors) => schedule[Math.min(errors - 1, schedule.length - 1)] * 1000;
+const isXOrigin = (o) => typeof o === "string" && /^https:\/\/(?:\*\.)?(?:x|twitter)\.com\//i.test(o);
+const isValidHistoryItem = (it) => isPlainObj(it) && typeof it.url === "string" && it.url.length > 0;
+const isExtensionPage = (sender) =>
+  Boolean(sender && !sender.tab && typeof sender.url === "string" && sender.url.startsWith(chrome.runtime.getURL("")));
+const mutate = (fn) => enqueueMutation(async () => fn(await loadStore()));
+const clampNumber = (val, min, max, fallback) => {
   if (val === "" || val === null || val === undefined) return fallback;
   const num = Number(val);
-  if (!Number.isFinite(num)) return fallback;
-  return Math.max(min, Math.min(max, Math.round(num)));
-}
+  return Number.isFinite(num) ? Math.max(min, Math.min(max, Math.round(num))) : fallback;
+};
 
 function normalizeSettings(raw, fallbackPrefix = Lib.DEFAULT_TARGET_PREFIX) {
-  const merged = { ...Lib.DEFAULT_SETTINGS, ...(raw || {}) };
-  const normalizedPrefix = Lib.normalizeTargetPrefix(merged.targetPrefix);
+  const m = { ...Lib.DEFAULT_SETTINGS, ...(raw || {}) };
+  const targetPrefix = Lib.normalizeTargetPrefix(m.targetPrefix) || fallbackPrefix || Lib.DEFAULT_TARGET_PREFIX;
   return {
-    enabled: Boolean(merged.enabled),
-    targetPrefix: normalizedPrefix || fallbackPrefix || Lib.DEFAULT_TARGET_PREFIX,
-    intervalSec: clampNumber(
-      merged.intervalSec,
-      Lib.MIN_INTERVAL_SEC,
-      120,
-      Lib.DEFAULT_SETTINGS.intervalSec
-    ),
-    maxAgeSec: clampNumber(merged.maxAgeSec, 0, 3600, Lib.DEFAULT_SETTINGS.maxAgeSec),
-    autoOpen: Boolean(merged.autoOpen),
-    pauseAfterAutoOpen: Boolean(merged.pauseAfterAutoOpen),
-    soundEnabled: Boolean(merged.soundEnabled),
-    notificationsEnabled: Boolean(merged.notificationsEnabled),
-    ignoreQuoted: Boolean(merged.ignoreQuoted),
+    enabled: Boolean(m.enabled), targetPrefix,
+    aliasPrefixes: Lib.normalizeAliases(m.aliasPrefixes, targetPrefix),
+    queryFilter: Lib.normalizeQueryFilter(m.queryFilter),
+    intervalSec: clampNumber(m.intervalSec, Lib.MIN_INTERVAL_SEC, 120, Lib.DEFAULT_SETTINGS.intervalSec),
+    maxAgeSec: clampNumber(m.maxAgeSec, 0, 3600, Lib.DEFAULT_SETTINGS.maxAgeSec),
+    autoOpen: Boolean(m.autoOpen), openInBackground: Boolean(m.openInBackground),
+    pauseAfterAutoOpen: Boolean(m.pauseAfterAutoOpen), soundEnabled: Boolean(m.soundEnabled),
+    notificationsEnabled: Boolean(m.notificationsEnabled), ignoreQuoted: Boolean(m.ignoreQuoted),
   };
 }
 
-function isExtensionPage(sender) {
-  if (!sender || sender.tab) return false;
-  return (
-    typeof sender.url === "string" &&
-    sender.url.startsWith(chrome.runtime.getURL(""))
-  );
+function normalizeFiltersByPrefix(raw) {
+  if (!isPlainObj(raw)) return {};
+  const ordered = new Map();
+  for (const [k, v] of Object.entries(raw)) {
+    const normKey = Lib.normalizeTargetPrefix(k);
+    if (!normKey) continue;
+    const check = Lib.validateQueryFilter(v);
+    if (!check.ok || !check.value) continue;
+    ordered.delete(normKey);
+    ordered.set(normKey, check.value);
+  }
+  const entries = Array.from(ordered.entries());
+  const kept = entries.length > MAX_FILTERS_BY_PREFIX ? entries.slice(-MAX_FILTERS_BY_PREFIX) : entries;
+  const out = {};
+  for (const [k, v] of kept) out[k] = v;
+  return out;
 }
 
-function isAllowedXTab(sender, targetPrefix) {
-  return Boolean(
-    sender &&
-      sender.tab &&
-      typeof sender.tab.id === "number" &&
-      Lib.isTargetSearchUrl(sender.tab.url || "", targetPrefix)
-  );
+function updateFiltersByPrefix(currentMap, targetPrefix, queryFilter) {
+  const next = { ...currentMap };
+  delete next[targetPrefix];
+  if (queryFilter) next[targetPrefix] = queryFilter;
+  const keys = Object.keys(next);
+  if (keys.length > MAX_FILTERS_BY_PREFIX) {
+    for (const k of keys.slice(0, keys.length - MAX_FILTERS_BY_PREFIX)) delete next[k];
+  }
+  return next;
 }
+
+async function hasXAccess() {
+  if (!chrome.permissions || typeof chrome.permissions.contains !== "function") return true;
+  try { return Boolean(await chrome.permissions.contains({ origins: X_ORIGINS })); } catch { return false; }
+}
+
+const isAllowedXTab = (sender, s) =>
+  Boolean(typeof sender?.tab?.id === "number" && Lib.isTargetSearchUrl(sender.tab.url || "", s.targetPrefix, getTargetOpts(s)));
+
+function isXLoginRedirectUrl(urlStr) {
+  if (typeof urlStr !== "string" || !urlStr) return false;
+  try {
+    const p = new URL(urlStr);
+    const host = p.hostname.toLowerCase();
+    return p.protocol === "https:" && !p.username && !p.password && !p.port &&
+      (host === "x.com" || host === "twitter.com") && /^\/(?:i\/flow\/login|login|account\/access)(?:\/|$)/.test(p.pathname);
+  } catch { return false; }
+}
+
+function requireWatchedXTab(sender, store, { allowLoginPath = false } = {}) {
+  const tabId = typeof sender?.tab?.id === "number" ? sender.tab.id : null;
+  if (tabId == null || tabId !== store.watchedTabId) return false;
+  const tabUrl = typeof sender.tab.url === "string" ? sender.tab.url : "";
+  if (Lib.isTargetSearchUrl(tabUrl, store.settings.targetPrefix, getTargetOpts(store.settings))) return true;
+  return Boolean(allowLoginPath && isXLoginRedirectUrl(tabUrl));
+}
+
+const mutateWatchedX = (sender, opts, fn) =>
+  mutate((store) => (requireWatchedXTab(sender, store, opts) ? fn(store) : UNAUTH));
 
 async function loadStore() {
-  const [localData, sessionData] = await Promise.all([
-    chrome.storage.local.get({
-      settings: Lib.DEFAULT_SETTINGS,
-      seenCodes: {},
-      history: [],
-      rateLimitedUntil: 0,
-      started: false,
-    }),
-    chrome.storage.session.get({
-      watchedTabId: null,
-      lastHeartbeatAt: 0,
-      nextReloadAt: 0,
-      sessionHits: 0,
-      consecutiveErrors: 0,
-      openTimes: [],
-      notifTimes: [],
-      lastChimeAt: 0,
-    }),
-  ]);
-
+  const [l, s] = await Promise.all([chrome.storage.local.get(LOCAL_DEFAULTS), chrome.storage.session.get(SESSION_DEFAULTS)]);
   return {
-    settings: normalizeSettings(localData.settings),
-    seenCodes:
-      localData.seenCodes && typeof localData.seenCodes === "object"
-        ? localData.seenCodes
-        : {},
-    history: Array.isArray(localData.history) ? localData.history : [],
-    rateLimitedUntil: Number(localData.rateLimitedUntil) || 0,
-    started: Boolean(localData.started),
-    watchedTabId:
-      typeof sessionData.watchedTabId === "number" ? sessionData.watchedTabId : null,
-    lastHeartbeatAt: Number(sessionData.lastHeartbeatAt) || 0,
-    nextReloadAt: Number(sessionData.nextReloadAt) || 0,
-    sessionHits: Number(sessionData.sessionHits) || 0,
-    consecutiveErrors: Number(sessionData.consecutiveErrors) || 0,
-    openTimes: Array.isArray(sessionData.openTimes) ? sessionData.openTimes : [],
-    notifTimes: Array.isArray(sessionData.notifTimes) ? sessionData.notifTimes : [],
-    lastChimeAt: Number(sessionData.lastChimeAt) || 0,
+    settings: normalizeSettings(l.settings),
+    filtersByPrefix: normalizeFiltersByPrefix(l.filtersByPrefix),
+    seenCodes: isPlainObj(l.seenCodes) ? l.seenCodes : {},
+    history: Array.isArray(l.history) ? l.history.filter(isValidHistoryItem) : [],
+    rateLimitedUntil: Number(l.rateLimitedUntil) || 0, started: Boolean(l.started),
+    watchedTabId: typeof s.watchedTabId === "number" ? s.watchedTabId : null,
+    lastHeartbeatAt: Number(s.lastHeartbeatAt) || 0, nextReloadAt: Number(s.nextReloadAt) || 0,
+    sessionHits: Number(s.sessionHits) || 0, consecutiveErrors: Number(s.consecutiveErrors) || 0,
+    openTimes: Array.isArray(s.openTimes) ? s.openTimes : [],
+    notifTimes: Array.isArray(s.notifTimes) ? s.notifTimes : [],
+    lastChimeAt: Number(s.lastChimeAt) || 0, authRequired: Boolean(s.authRequired),
+    lastAutoPausedToken: typeof s.lastAutoPausedToken === "string" ? stripUnsafe(s.lastAutoPausedToken) : "",
   };
 }
 
 // The gecko's eye is open while it watches and shut when it doesn't. The badge
 // stays one or two characters long: anything wider hides the icon.
-async function updateBadge(store) {
-  const { settings, sessionHits, rateLimitedUntil, watchedTabId } = store;
-  const waiting = settings.enabled && Number(rateLimitedUntil) > Date.now();
-  const lost = settings.enabled && watchedTabId == null;
-  const watching = settings.enabled && !lost;
-  const face = watching ? "watching" : "paused";
-  const status = lost
-    ? "not watching, the X tab is gone"
-    : waiting
-      ? "waiting for X's limit"
-      : watching
-        ? "watching"
-        : "paused";
+async function updateBadge(store, preloadedXAccess) {
+  const xAccess = typeof preloadedXAccess === "boolean" ? preloadedXAccess : await hasXAccess();
+  const { settings, sessionHits, rateLimitedUntil, watchedTabId, authRequired } = store;
+  const runnable = xAccess && watchedTabId != null && !authRequired;
+  const waiting = runnable && Number(rateLimitedUntil) > Date.now();
+  const face = settings.enabled && runnable ? "watching" : "paused";
+  const hitsText = sessionHits > 0 ? (sessionHits > 9 ? "9+" : String(sessionHits)) : "";
+  let status = "paused", text = "";
 
-  let text = "";
-  if (lost || waiting) text = "!";
-  else if (sessionHits > 0) text = sessionHits > 9 ? "9+" : String(sessionHits);
+  if (!settings.enabled) {
+    if (!xAccess) { status = "X access needed"; text = "!"; } else text = hitsText;
+  } else if (!xAccess) {
+    status = "X access needed"; text = "!";
+  } else if (authRequired) {
+    status = "sign in to X to continue"; text = "!";
+  } else if (watchedTabId == null) {
+    status = "not watching, the X tab is gone"; text = "!";
+  } else if (waiting) {
+    status = "waiting for X's limit"; text = "!";
+  } else {
+    status = "watching"; text = hitsText;
+  }
 
   try {
     await Promise.all([
-      chrome.action.setIcon({
-        path: {
-          16: `/icons/${face}-16.png`,
-          32: `/icons/${face}-32.png`,
-        },
-      }),
+      chrome.action.setIcon({ path: { 16: `/icons/${face}-16.png`, 32: `/icons/${face}-32.png` } }),
       chrome.action.setTitle({ title: `X Link Radar: ${status}` }),
       chrome.action.setBadgeText({ text }),
       chrome.action.setBadgeBackgroundColor({ color: text === "!" ? "#ffc400" : "#1f7a1c" }),
       chrome.action.setBadgeTextColor({ color: text === "!" ? "#1b1f1b" : "#ffffff" }),
     ]);
-  } catch {
-    // Ignore badge errors.
-  }
+  } catch {}
 }
 
 async function syncWatchdogAlarm(enabled) {
   try {
-    if (enabled) {
-      await chrome.alarms.create(WATCHDOG_ALARM, { periodInMinutes: 0.5 });
-    } else {
-      await chrome.alarms.clear(WATCHDOG_ALARM);
-    }
-  } catch {
-    // Ignore alarm errors.
-  }
+    if (!enabled) { await chrome.alarms.clear(WATCHDOG_ALARM); return; }
+    if (typeof chrome.alarms.get === "function" && (await chrome.alarms.get(WATCHDOG_ALARM))) return;
+    await chrome.alarms.create(WATCHDOG_ALARM, { periodInMinutes: 0.5 });
+  } catch {}
 }
 
-function buildPublicState(store, tabId) {
+function buildPublicState(store, tabId, xAccess = true) {
   return {
-    settings: store.settings,
-    history: store.history,
+    settings: store.settings, filtersByPrefix: store.filtersByPrefix, history: store.history,
     watchedTabId: store.watchedTabId,
     isWatchedTab: typeof tabId === "number" && store.watchedTabId === tabId,
-    sessionHits: store.sessionHits,
-    seenCount: Object.keys(store.seenCodes).length,
-    rateLimitedUntil: store.rateLimitedUntil || 0,
-    nextReloadAt: store.nextReloadAt || 0,
-    started: store.started,
-    defaultSearchUrl: Lib.buildSearchUrl(store.settings.targetPrefix),
+    sessionHits: store.sessionHits, seenCount: Object.keys(store.seenCodes).length,
+    rateLimitedUntil: store.rateLimitedUntil || 0, nextReloadAt: store.nextReloadAt || 0, started: store.started,
+    defaultSearchUrl: Lib.buildSearchUrl(store.settings.targetPrefix, store.settings.queryFilter, getTargetOpts(store.settings)),
+    hasXAccess: Boolean(xAccess), authRequired: Boolean(store.authRequired),
+    lastAutoPausedToken: store.lastAutoPausedToken || "",
   };
 }
 
-function buildTabState(store, tabId) {
-  return {
-    settings: store.settings,
-    isWatchedTab: typeof tabId === "number" && store.watchedTabId === tabId,
-    sessionHits: store.sessionHits,
-    rateLimitedUntil: store.rateLimitedUntil || 0,
-  };
-}
+const buildTabState = (store, tabId) => ({
+  settings: store.settings, isWatchedTab: typeof tabId === "number" && store.watchedTabId === tabId,
+  sessionHits: store.sessionHits, rateLimitedUntil: store.rateLimitedUntil || 0, authRequired: Boolean(store.authRequired),
+});
 
-async function broadcastState(store) {
+async function broadcastToXTabs(buildPayload) {
   try {
-    await chrome.runtime.sendMessage({
-      type: "STATE_UPDATED",
-      state: buildPublicState(store, null),
-    });
-  } catch {
-    // Popup may be closed.
-  }
-
-  try {
-    const tabs = await chrome.tabs.query({
-      url: ["https://x.com/*", "https://twitter.com/*"],
-    });
-    for (const tab of tabs) {
-      if (typeof tab.id !== "number") continue;
-      chrome.tabs
-        .sendMessage(tab.id, {
-          type: "STATE_UPDATED",
-          state: buildTabState(store, tab.id),
-        })
-        .catch(() => {});
+    for (const tab of await chrome.tabs.query({ url: X_ORIGINS })) {
+      if (typeof tab.id === "number") chrome.tabs.sendMessage(tab.id, buildPayload(tab.id)).catch(() => {});
     }
-  } catch {
-    // Ignore tab broadcast errors.
-  }
+  } catch {}
+}
+
+async function broadcastState(store, preloadedXAccess) {
+  const xAccess = typeof preloadedXAccess === "boolean" ? preloadedXAccess : await hasXAccess();
+  await chrome.runtime.sendMessage({ type: "STATE_UPDATED", state: buildPublicState(store, null, xAccess) }).catch(() => {});
+  await broadcastToXTabs((tabId) => ({ type: "STATE_UPDATED", state: buildTabState(store, tabId) }));
 }
 
 async function broadcastMessage(payload) {
-  try {
-    await chrome.runtime.sendMessage(payload);
-  } catch {
-    // Popup may be closed.
+  await chrome.runtime.sendMessage(payload).catch(() => {});
+  await broadcastToXTabs(() => payload);
+}
+
+// Memory Saver would otherwise be free to unload the tab we are watching.
+async function setTabKeepAlive(tabId, keepAlive) {
+  if (IS_FIREFOX || typeof tabId !== "number") return;
+  try { await chrome.tabs.update(tabId, { autoDiscardable: !keepAlive }); } catch {}
+}
+
+// Single exit point for state-mutating paths: enforces consistent unwatch/keepAlive
+// cleanup, writes storage, syncs the alarm, updates the badge, and broadcasts once.
+async function finalizeMutation(store, opts = {}) {
+  const {
+    local = {}, session = {}, syncAlarm = false, prevWatchedTabId = store.watchedTabId,
+    broadcast = true, updateToolbar = true, xAccess: preloadedXAccess = null, fromExtPage = true, tabId = null,
+  } = opts;
+  const sessionUpdates = { ...session };
+
+  if (!store.settings.enabled) {
+    const tabToRelease = store.watchedTabId ?? prevWatchedTabId;
+    if (store.watchedTabId != null) { store.watchedTabId = null; sessionUpdates.watchedTabId = null; }
+    if (store.authRequired) { store.authRequired = false; sessionUpdates.authRequired = false; }
+    if (tabToRelease != null) await setTabKeepAlive(tabToRelease, false);
+  } else if (prevWatchedTabId != null && prevWatchedTabId !== store.watchedTabId) {
+    await setTabKeepAlive(prevWatchedTabId, false);
   }
-  try {
-    const tabs = await chrome.tabs.query({
-      url: ["https://x.com/*", "https://twitter.com/*"],
-    });
-    for (const tab of tabs) {
-      if (typeof tab.id !== "number") continue;
-      chrome.tabs.sendMessage(tab.id, payload).catch(() => {});
-    }
-  } catch {
-    // Ignore tab errors.
-  }
+
+  const writes = [];
+  if (Object.keys(local).length > 0) writes.push(chrome.storage.local.set(local));
+  if (Object.keys(sessionUpdates).length > 0) writes.push(chrome.storage.session.set(sessionUpdates));
+  if (writes.length > 0) await Promise.all(writes);
+
+  const xAccess = typeof preloadedXAccess === "boolean" ? preloadedXAccess : await hasXAccess();
+  if (syncAlarm) await syncWatchdogAlarm(Boolean(store.settings.enabled && xAccess));
+  if (updateToolbar) await updateBadge(store, xAccess);
+  if (broadcast) await broadcastState(store, xAccess);
+  return fromExtPage ? buildPublicState(store, tabId, xAccess) : buildTabState(store, tabId);
 }
 
 async function ensureOffscreenDocument() {
   if (!chrome.offscreen) return false;
   if (typeof chrome.runtime.getContexts === "function") {
-    try {
-      const contexts = await chrome.runtime.getContexts({
-        contextTypes: ["OFFSCREEN_DOCUMENT"],
-      });
-      if (contexts.length > 0) return true;
-    } catch {
-      // Fall through to creation attempt.
-    }
+    try { if ((await chrome.runtime.getContexts({ contextTypes: ["OFFSCREEN_DOCUMENT"] })).length > 0) return true; } catch {}
   }
-
-  if (creatingOffscreenPromise) {
-    return creatingOffscreenPromise;
-  }
-
+  if (creatingOffscreenPromise) return creatingOffscreenPromise;
   creatingOffscreenPromise = chrome.offscreen
-    .createDocument({
-      url: OFFSCREEN_URL,
-      reasons: ["AUDIO_PLAYBACK"],
-      justification: "Play an alert chime when a matching link is detected on X.",
-    })
+    .createDocument({ url: OFFSCREEN_URL, reasons: ["AUDIO_PLAYBACK"], justification: "Play an alert chime when a matching link is detected on X." })
     .then(() => true)
-    .catch((err) => {
-      const msg = String(err && err.message ? err.message : err);
-      return msg.includes("Only a single offscreen") || msg.includes("already");
-    })
-    .finally(() => {
-      creatingOffscreenPromise = null;
-    });
-
+    .catch((err) => /Only a single offscreen|already/.test(String(err?.message || err)))
+    .finally(() => { creatingOffscreenPromise = null; });
   return creatingOffscreenPromise;
 }
 
-// Firefox/Zen have no offscreen API, but their background page can play
-// audio directly. Same three-note chime as src/offscreen.js.
-let localAudioCtx = null;
-async function playChimeLocal() {
-  const Ctx = globalThis.AudioContext || globalThis.webkitAudioContext;
-  if (!Ctx) return false;
-  if (!localAudioCtx) localAudioCtx = new Ctx();
-  const ctx = localAudioCtx;
-  if (ctx.state === "suspended") {
-    try {
-      await ctx.resume();
-    } catch {
-      return false;
-    }
-  }
-  const now = ctx.currentTime;
-  const notes = [
-    { freq: 1046.5, start: 0.0, dur: 0.16, gain: 0.18 },
-    { freq: 1318.51, start: 0.11, dur: 0.18, gain: 0.18 },
-    { freq: 1567.98, start: 0.23, dur: 0.28, gain: 0.22 },
-  ];
-  for (const n of notes) {
-    const osc = ctx.createOscillator();
-    const harm = ctx.createOscillator();
-    const env = ctx.createGain();
-    const harmGain = ctx.createGain();
-    osc.type = "triangle";
-    osc.frequency.setValueAtTime(n.freq, now + n.start);
-    harm.type = "sine";
-    harm.frequency.setValueAtTime(n.freq * 2, now + n.start);
-    harmGain.gain.setValueAtTime(0.18, now + n.start);
-    env.gain.setValueAtTime(0.0001, now + n.start);
-    env.gain.exponentialRampToValueAtTime(n.gain, now + n.start + 0.014);
-    env.gain.exponentialRampToValueAtTime(0.0001, now + n.start + n.dur);
-    osc.connect(env);
-    harm.connect(harmGain);
-    harmGain.connect(env);
-    env.connect(ctx.destination);
-    osc.start(now + n.start);
-    harm.start(now + n.start);
-    osc.stop(now + n.start + n.dur + 0.02);
-    harm.stop(now + n.start + n.dur + 0.02);
-  }
-  return true;
-}
-
 async function playAlertSound() {
-  if (!chrome.offscreen) return playChimeLocal();
+  if (!chrome.offscreen) {
+    const chime = globalThis.XLinkRadarChime;
+    return chime && typeof chime.playChime === "function" ? chime.playChime() : false;
+  }
   // Chrome closes the audio page when idle, so it may vanish or still be loading.
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       if (!(await ensureOffscreenDocument())) return false;
       const res = await chrome.runtime.sendMessage({ type: "PLAY_CHIME" });
       if (res) return Boolean(res.ok);
-    } catch {
-      // Try again below.
-    }
-    await new Promise((resolve) => setTimeout(resolve, 150));
+    } catch {}
+    await new Promise((r) => setTimeout(r, 150));
   }
   return false;
 }
 
-async function saveNotificationTarget(notifId, target) {
-  try {
-    await chrome.storage.session.set({ [`notif:${notifId}`]: target });
-  } catch {
-    // Ignore session storage errors.
+function pruneNotifTargets(rawMap, now = Date.now()) {
+  const entries = [];
+  if (isPlainObj(rawMap)) {
+    for (const [id, entry] of Object.entries(rawMap)) {
+      const createdAt = isPlainObj(entry) ? Number(entry.createdAt) || 0 : 0;
+      if (createdAt > 0 && now - createdAt <= NOTIF_TTL_MS) entries.push([id, entry, createdAt]);
+    }
   }
+  if (entries.length > MAX_NOTIF_TARGETS) {
+    entries.sort((a, b) => b[2] - a[2]);
+    entries.length = MAX_NOTIF_TARGETS;
+  }
+  return Object.fromEntries(entries.map(([id, entry]) => [id, entry]));
 }
 
-async function popNotificationTarget(notifId, removeAfter = true) {
-  const key = `notif:${notifId}`;
-  try {
-    const data = await chrome.storage.session.get(key);
-    if (removeAfter) {
-      await chrome.storage.session.remove(key).catch(() => {});
+const withNotifTargets = (fn, fallback) =>
+  enqueueNotifOp(async () => {
+    try {
+      const data = await chrome.storage.session.get({ notifTargets: {} });
+      return await fn(isPlainObj(data?.notifTargets) ? data.notifTargets : {});
+    } catch { return fallback; }
+  });
+
+const saveNotificationTarget = (notifId, target) =>
+  withNotifTargets(async (raw) => {
+    const now = target.createdAt || Date.now();
+    await chrome.storage.session.set({ notifTargets: pruneNotifTargets({ ...raw, [notifId]: target }, now) });
+  });
+
+const popNotificationTarget = (notifId) =>
+  withNotifTargets(async (raw) => {
+    const entry = Object.hasOwn(raw, notifId) ? raw[notifId] : null;
+    if (entry) {
+      const next = { ...raw };
+      delete next[notifId];
+      await chrome.storage.session.set({ notifTargets: pruneNotifTargets(next) });
     }
-    return data && data[key] ? data[key] : null;
-  } catch {
-    return null;
-  }
-}
+    return entry;
+  }, null);
+
+const sweepExpiredNotifications = (now = Date.now()) =>
+  withNotifTargets(async (raw) => {
+    const pruned = pruneNotifTargets(raw, now);
+    if (Object.keys(pruned).length !== Object.keys(raw).length) {
+      await chrome.storage.session.set({ notifTargets: pruned });
+    }
+  });
 
 async function showMatchNotification(item, isTest = false) {
   try {
-    const notifId = `xlr-${isTest ? "test" : item.token}-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
-    const authorLabel = item.author ? ` from @${item.author}` : "";
-    const ageNote = item.ageUnknown ? ", age unknown" : "";
-    const title = isTest
-      ? "X Link Radar test"
-      : `New link${authorLabel}${ageNote}`;
-    const message = isTest
-      ? "Desktop notifications are working."
-      : item.url;
+    const safeToken = (isTest ? "test" : String(item.token || "link")).replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 32) || "link";
+    const notifId = `xlr-${safeToken}-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
+    const cleanAuthor = stripUnsafe(item.author || "").trim();
+    const cleanUrl = stripUnsafe(item.url || "").trim();
+    const authorLabel = cleanAuthor ? ` from @${cleanAuthor.replace(/^@+/, "")}` : "";
+    const title = isTest ? "X Link Radar test" : `New link${authorLabel}${item.ageUnknown ? ", age unknown" : ""}`;
+    const cleanSnippet = !isTest && item.snippet ? Lib.sanitizeSnippet(item.snippet, { maxLen: 100, stripUrls: false }) : "";
+    const message = isTest ? "Desktop notifications are working." : cleanSnippet ? `${cleanUrl}\n${cleanSnippet}` : cleanUrl;
+    const tweetUrl = item.tweetUrl || item.postUrl || "";
 
-    await saveNotificationTarget(notifId, {
-      url: item.url,
-      tweetUrl: item.tweetUrl || "",
-      key: item.key || "",
-    });
-
+    await saveNotificationTarget(notifId, { url: cleanUrl, tweetUrl, key: item.key || "", createdAt: Date.now() });
     await chrome.notifications.create(notifId, {
-      type: "basic",
-      iconUrl: chrome.runtime.getURL("icons/icon128.png"),
-      title,
-      message,
-      priority: 2,
+      type: "basic", iconUrl: chrome.runtime.getURL("icons/icon128.png"), title, message, priority: 2,
       // Firefox refuses the whole notification if it has buttons.
-      ...(IS_FIREFOX
-        ? {}
-        : {
-            buttons: item.tweetUrl
-              ? [{ title: "Open link" }, { title: "View post" }]
-              : [{ title: "Open link" }],
-          }),
+      ...(IS_FIREFOX ? {} : { buttons: tweetUrl ? [{ title: "Open link" }, { title: "View post" }] : [{ title: "Open link" }] }),
     });
     return true;
-  } catch {
-    return false;
-  }
+  } catch { return false; }
 }
 
-async function openTab(url, focusWindow) {
-  if (typeof url !== "string" || !/^https:\/\//i.test(url)) return false;
+async function openTab(url, focusWindow, openInBackground = false) {
+  if (!Lib.isSafeHttpsUrl(url)) return false;
+  const bg = Boolean(openInBackground);
   try {
-    const tab = await chrome.tabs.create({ url, active: true });
-    if (focusWindow && tab && typeof tab.windowId === "number") {
+    const tab = await chrome.tabs.create({ url, active: !bg });
+    if (focusWindow && !bg && typeof tab?.windowId === "number") {
       await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
     }
     return true;
-  } catch {
-    return false;
-  }
+  } catch { return false; }
 }
 
-async function safeReloadWatchedTab(tabId, targetPrefix) {
+async function findOwnSearchTab(store) {
+  const { targetPrefix, queryFilter } = store.settings;
+  const opts = getTargetOpts(store.settings);
+  const tabs = await chrome.tabs.query({ url: X_SEARCH_PATTERNS });
+  return (
+    tabs.find((t) => t.id === store.watchedTabId && Lib.isOwnSearchUrl(t.url || "", targetPrefix, queryFilter, opts)) ||
+    tabs.find((t) => Lib.isOwnSearchUrl(t.url || "", targetPrefix, queryFilter, opts)) || null
+  );
+}
+
+// Always called inside enqueueMutation so watchedTabId/authRequired never race.
+async function safeReloadWatchedTab(store) {
+  const tabId = store.watchedTabId;
   if (typeof tabId !== "number") return false;
   try {
     const tab = await chrome.tabs.get(tabId);
-    if (!tab || !Lib.isTargetSearchUrl(tab.url || "", targetPrefix)) {
-      await chrome.storage.session.set({ watchedTabId: null });
-      return false;
+    if (tab && Lib.isTargetSearchUrl(tab.url || "", store.settings.targetPrefix, getTargetOpts(store.settings))) {
+      await chrome.tabs.reload(tabId);
+      return true;
     }
-    await chrome.tabs.reload(tabId);
-    return true;
-  } catch {
-    await chrome.storage.session.set({ watchedTabId: null });
-    return false;
-  }
+    await setTabKeepAlive(tabId, false);
+  } catch {}
+  store.watchedTabId = null;
+  store.authRequired = false;
+  await chrome.storage.session.set({ watchedTabId: null, authRequired: false });
+  return false;
 }
 
-// Memory Saver would otherwise be free to unload the tab we are watching.
-async function setTabKeepAlive(tabId, keepAlive) {
-  if (typeof tabId !== "number") return;
-  try {
-    await chrome.tabs.update(tabId, { autoDiscardable: !keepAlive });
-  } catch {
-    // Tab may no longer exist.
-  }
-}
-
-// Tabs opened before the extension was installed or reloaded have no content script.
 async function reloadIfNotInjected(tabId) {
-  try {
-    await chrome.tabs.sendMessage(tabId, { type: "PING" });
-  } catch {
-    await chrome.tabs.reload(tabId).catch(() => {});
-  }
+  try { await chrome.tabs.sendMessage(tabId, { type: "PING" }); }
+  catch { await chrome.tabs.reload(tabId).catch(() => {}); }
 }
 
-async function isWatcherTabLive(tabId, targetPrefix) {
+async function isWatcherTabLive(tabId, settings) {
   if (typeof tabId !== "number") return false;
   try {
     const tab = await chrome.tabs.get(tabId);
-    return Boolean(tab && Lib.isTargetSearchUrl(tab.url || "", targetPrefix));
-  } catch {
-    return false;
-  }
+    return Boolean(tab && Lib.isTargetSearchUrl(tab.url || "", settings.targetPrefix, getTargetOpts(settings)));
+  } catch { return false; }
 }
 
-async function handleCandidate(msg, sender) {
-  if (!msg.url) return { ok: false, reason: "invalid_url" };
-  const lockKey = `${msg.allowAutoOpen !== false}:${Boolean(msg.isQuoted)}:${msg.tweetUrl}:${msg.url}`;
-  if (processingKeys.has(lockKey)) return { ok: false, reason: "in_flight" };
-  processingKeys.add(lockKey);
+async function processCandidate(candidate, sender) {
+  if (!isPlainObj(candidate) || !candidate.url) return { ok: false, reason: "invalid_url" };
 
-  try {
-    const outcome = await enqueueMutation(async () => {
-      const store = await loadStore();
-      if (!store.settings.enabled) {
-        return { hit: false, reason: "disabled" };
-      }
-      if (!sender || !sender.tab || sender.tab.id !== store.watchedTabId) {
-        return { hit: false, reason: "unauthorized" };
-      }
-      if (!Lib.isTargetSearchUrl(sender.tab.url || "", store.settings.targetPrefix)) {
-        return { hit: false, reason: "unauthorized" };
-      }
+  const outcome = await mutate(async (store) => {
+    if (!store.settings.enabled) return { hit: false, reason: "disabled" };
+    if (!requireWatchedXTab(sender, store)) return { hit: false, reason: "unauthorized" };
 
-      const match = Lib.matchTargetUrl(msg.url, store.settings.targetPrefix);
-      if (!match) {
-        return { hit: false, reason: "invalid_url" };
-      }
-      // A link that was only notified (a cap was reached, or a spam post carried it
-      // first) may still be opened when a better post shows up.
-      const prev = Object.hasOwn(store.seenCodes, match.key)
-        ? store.seenCodes[match.key]
-        : null;
-      if (prev && prev.status !== "notified") {
-        return { hit: false, reason: "duplicate" };
-      }
+    const targetOpts = getTargetOpts(store.settings);
+    const match = Lib.matchTargetUrlDetailed(candidate.url, store.settings.targetPrefix, targetOpts);
+    if (!match) return { hit: false, reason: "invalid_url" };
 
-      // Do not mark quoted tokens as seen so a later original post can still trigger.
-      if (store.settings.ignoreQuoted && msg.isQuoted) {
-        return { hit: false, reason: "ignored_quoted" };
-      }
+    const spec = Lib.parseTargetSpec(store.settings.targetPrefix, targetOpts);
+    const rawPrefix = typeof candidate.matchedPrefix === "string" ? Lib.normalizeTargetPrefix(candidate.matchedPrefix) : "";
+    const matchedPrefix =
+      rawPrefix && spec?.prefixes.includes(rawPrefix) ? rawPrefix : match.matchedPrefix || store.settings.targetPrefix;
 
-      const now = Date.now();
-      const hasTimestamp = Number.isFinite(msg.publishedAt);
-      const ageUnknown = !hasTimestamp;
+    // A link only notified earlier (cap hit or spam post) may still open from a better post.
+    const prev = Object.hasOwn(store.seenCodes, match.key) ? store.seenCodes[match.key] : null;
+    const prevStatus = prev === null ? null : typeof prev === "number" ? "opened" : isPlainObj(prev) ? prev.status : null;
+    if (prev && prevStatus !== "notified") return { hit: false, reason: "duplicate" };
 
-      if (hasTimestamp && !Lib.isFresh(msg.publishedAt, store.settings.maxAgeSec, now)) {
-        // Not remembered: a newer post, or a longer max age, may still bring it back.
-        return { hit: false, reason: prev ? "duplicate" : "too_old" };
-      }
+    // Do not mark quoted tokens as seen so a later original post can still trigger.
+    if (store.settings.ignoreQuoted && candidate.isQuoted) return { hit: false, reason: "ignored_quoted" };
 
-      const allowAutoOpen =
-        store.settings.autoOpen &&
-        msg.allowAutoOpen !== false &&
-        !(ageUnknown && store.settings.maxAgeSec > 0);
-
-      // Limits are per author as well as global, so one account can't use up the
-      // whole budget and block somebody else's genuine link.
-      const sanitized = Lib.sanitizeTweetUrl(msg.tweetUrl);
-      const author = sanitized.author.toLowerCase();
-      const recentOpens = store.openTimes.filter((o) => o && now - o.ts < 3600000);
-      const canOpen =
-        allowAutoOpen &&
-        recentOpens.length < MAX_OPENS_PER_HOUR &&
-        recentOpens.filter((o) => now - o.ts < 60000).length < MAX_OPENS_PER_MIN &&
-        !recentOpens.some(
-          (o) => author && o.author === author && now - o.ts < AUTHOR_OPEN_GAP_MS
-        );
-      if (prev && !canOpen) return { hit: false, reason: "duplicate" };
-
-      const recentNotifs = store.notifTimes.filter((n) => n && now - n.ts < 60000);
-      const canNotify =
-        !prev &&
-        store.settings.notificationsEnabled &&
-        recentNotifs.length < MAX_NOTIFS_PER_MIN &&
-        !recentNotifs.some(
-          (n) => author && n.author === author && n.post !== sanitized.tweetUrl
-        );
-
-      const canChime =
-        store.settings.soundEnabled && now - store.lastChimeAt >= MIN_CHIME_GAP_MS;
-
-      const item = {
-        token: match.token,
-        key: match.key,
-        url: match.url,
-        author: sanitized.author,
-        tweetUrl: sanitized.tweetUrl,
-        publishedAt: hasTimestamp ? msg.publishedAt : null,
-        detectedAt: now,
-        ageUnknown,
-        opened: canOpen,
-      };
-
-      store.seenCodes[match.key] = {
-        ts: now,
-        status: canOpen ? "opened" : "notified",
-      };
-      store.seenCodes = Lib.pruneSeenMap(store.seenCodes, 1000);
-      store.history = [item, ...store.history.filter((h) => h.key !== item.key)].slice(
-        0,
-        MAX_HISTORY
-      );
-      if (!prev) store.sessionHits += 1;
-
-      const autoPaused = Boolean(canOpen && store.settings.pauseAfterAutoOpen);
-      const localUpdates = {
-        seenCodes: store.seenCodes,
-        history: store.history,
-      };
-      if (autoPaused) {
-        store.settings.enabled = false;
-        localUpdates.settings = store.settings;
-      }
-
-      const sessionUpdates = { sessionHits: store.sessionHits };
-      if (canOpen) {
-        store.openTimes = [...recentOpens, { ts: now, author }];
-        sessionUpdates.openTimes = store.openTimes;
-      }
-      if (canNotify) {
-        store.notifTimes = [...recentNotifs, { ts: now, author, post: sanitized.tweetUrl }];
-        sessionUpdates.notifTimes = store.notifTimes;
-      }
-      if (canChime) {
-        store.lastChimeAt = now;
-        sessionUpdates.lastChimeAt = now;
-      }
-
-      await Promise.all([
-        chrome.storage.local.set(localUpdates),
-        chrome.storage.session.set(sessionUpdates),
-      ]);
-
-      return { hit: true, item, autoPaused, canNotify, canChime, store };
+    const sanitizedTweet = Lib.sanitizeTweetUrl(candidate.tweetUrl || candidate.postUrl || "");
+    const authorDisplay = stripUnsafe(sanitizedTweet.author || "").trim();
+    const snippet = Lib.sanitizeSnippet(candidate.snippet || candidate.rawText || "", {
+      maxLen: 140, decodeEntities: false, stripUrls: true,
     });
-
-    if (!outcome.hit) {
-      return { ok: false, reason: outcome.reason };
+    const filterMeta = {
+      author: authorDisplay, text: candidate.rawText || candidate.snippet || "",
+      isQuoted: Boolean(candidate.isQuoted), langs: Array.isArray(candidate.langs) ? candidate.langs : [],
+    };
+    if (
+      store.settings.queryFilter &&
+      !Lib.matchesTextFilter({ ...filterMeta, text: filterMeta.text || snippet || "" }, store.settings.queryFilter, { recheckOnly: true })
+    ) {
+      return { hit: false, reason: "filtered_out" };
     }
 
-    const { item, autoPaused, canNotify, canChime, store } = outcome;
-    const tasks = [
-      updateBadge(store),
-      broadcastMessage({
-        type: "NEW_MATCH",
-        item,
-        sessionHits: store.sessionHits,
-      }),
-    ];
+    const now = Date.now();
+    const hasTimestamp = Number.isFinite(candidate.publishedAt);
+    const ageUnknown = !hasTimestamp;
+    if (hasTimestamp && !Lib.isFresh(candidate.publishedAt, store.settings.maxAgeSec, now)) {
+      return { hit: false, reason: prev ? "duplicate" : "too_old" };
+    }
 
-    if (item.opened) tasks.push(openTab(item.url, false));
+    const allowAutoOpen =
+      store.settings.autoOpen && candidate.allowAutoOpen !== false && !(ageUnknown && store.settings.maxAgeSec > 0);
+    // Per-author cap alongside global limits (empty author stays "" so unknown authors don't collide).
+    const authorKey = authorDisplay.toLowerCase();
+    const recentOpens = store.openTimes.filter((o) => o && now - o.ts < 3600000);
+    const canOpen =
+      allowAutoOpen && recentOpens.length < MAX_OPENS_PER_HOUR &&
+      recentOpens.filter((o) => now - o.ts < 60000).length < MAX_OPENS_PER_MIN &&
+      !recentOpens.some((o) => authorKey && o.author === authorKey && now - o.ts < AUTHOR_OPEN_GAP_MS);
+    if (prev && !canOpen) return { hit: false, reason: "duplicate" };
+
+    const recentNotifs = store.notifTimes.filter((n) => n && now - n.ts < 60000);
+    const canNotify =
+      !prev && store.settings.notificationsEnabled && recentNotifs.length < MAX_NOTIFS_PER_MIN &&
+      !recentNotifs.some((n) => authorKey && n.author === authorKey && n.post !== sanitizedTweet.tweetUrl);
+    const canChime = store.settings.soundEnabled && now - store.lastChimeAt >= MIN_CHIME_GAP_MS;
+
+    const item = {
+      token: match.token, key: match.key, url: match.url, matchedPrefix, author: authorDisplay,
+      tweetUrl: sanitizedTweet.tweetUrl, postUrl: sanitizedTweet.tweetUrl, source: "x",
+      snippet, publishedAt: hasTimestamp ? candidate.publishedAt : null, detectedAt: now, ageUnknown, opened: canOpen,
+    };
+
+    store.seenCodes[match.key] = { ts: now, status: canOpen ? "opened" : "notified" };
+    store.seenCodes = Lib.pruneSeenMap(store.seenCodes, 1000);
+    store.history = [item, ...store.history.filter((h) => h && h.key !== item.key)].slice(0, MAX_HISTORY);
+    if (!prev) store.sessionHits += 1;
+
+    const autoPaused = Boolean(canOpen && store.settings.pauseAfterAutoOpen);
+    const prevWatchedTabId = store.watchedTabId;
+    const localUpdates = { seenCodes: store.seenCodes, history: store.history };
+    const sessionUpdates = { sessionHits: store.sessionHits };
     if (autoPaused) {
-      tasks.push(syncWatchdogAlarm(false));
-      tasks.push(broadcastState(store));
+      store.settings.enabled = false;
+      localUpdates.settings = store.settings;
+      sessionUpdates.lastAutoPausedToken = store.lastAutoPausedToken = item.token;
+      if (store.watchedTabId != null) sessionUpdates.watchedTabId = store.watchedTabId = null;
+      if (store.authRequired) sessionUpdates.authRequired = store.authRequired = false;
     }
-    if (canChime) tasks.push(playAlertSound());
-    if (canNotify) tasks.push(showMatchNotification(item, false));
+    if (canOpen) sessionUpdates.openTimes = store.openTimes = [...recentOpens, { ts: now, author: authorKey }];
+    if (canNotify) sessionUpdates.notifTimes = store.notifTimes = [...recentNotifs, { ts: now, author: authorKey, post: sanitizedTweet.tweetUrl }];
+    if (canChime) sessionUpdates.lastChimeAt = store.lastChimeAt = now;
 
-    await Promise.allSettled(tasks);
-    return { ok: true, item };
-  } finally {
-    processingKeys.delete(lockKey);
+    await Promise.all([chrome.storage.local.set(localUpdates), chrome.storage.session.set(sessionUpdates)]);
+    return { hit: true, item, autoPaused, prevWatchedTabId, canNotify, canChime, store };
+  });
+
+  if (!outcome.hit) return { ok: false, reason: outcome.reason };
+  const { item, autoPaused, prevWatchedTabId, canNotify, canChime, store } = outcome;
+  const xAccess = await hasXAccess();
+  const tasks = [updateBadge(store, xAccess), broadcastMessage({ type: "NEW_MATCH", item, sessionHits: store.sessionHits })];
+  if (item.opened) tasks.push(openTab(item.url, false, store.settings.openInBackground));
+  if (autoPaused) {
+    if (prevWatchedTabId != null) tasks.push(setTabKeepAlive(prevWatchedTabId, false));
+    tasks.push(syncWatchdogAlarm(false), broadcastState(store, xAccess));
   }
+  if (canChime) tasks.push(playAlertSound());
+  if (canNotify) tasks.push(showMatchNotification(item, false));
+  await Promise.allSettled(tasks);
+  return { ok: true, item };
 }
 
 async function openOrFocusSearchUnlocked(enableMonitoring, preloadedStore) {
+  const xAccess = await hasXAccess();
+  if (!xAccess) return { ok: false, reason: "no_access" };
+
   const store = preloadedStore || (await loadStore());
-  const targetPrefix = store.settings.targetPrefix;
-  const searchUrl = Lib.buildSearchUrl(targetPrefix);
+  const prevWatchedTabId = store.watchedTabId;
+  const { targetPrefix, queryFilter } = store.settings;
+  const targetOpts = getTargetOpts(store.settings);
+  let targetTab = await findOwnSearchTab(store);
 
-  const tabs = await chrome.tabs.query({
-    url: ["https://x.com/search*", "https://twitter.com/search*"],
-  });
-
-  let targetTab =
-    tabs.find(
-      (t) => t.id === store.watchedTabId && Lib.isOwnSearchUrl(t.url || "", targetPrefix)
-    ) ||
-    tabs.find((t) => Lib.isOwnSearchUrl(t.url || "", targetPrefix)) ||
-    null;
-  if (targetTab && typeof targetTab.id === "number") {
+  if (typeof targetTab?.id === "number") {
     const updateProps = { active: true };
-    if (!Lib.isLatestSearchUrl(targetTab.url || "", targetPrefix)) {
-      updateProps.url = Lib.ensureLatestSearchUrl(targetTab.url || "", targetPrefix);
+    if (!Lib.isLatestSearchUrl(targetTab.url || "", targetPrefix, targetOpts)) {
+      updateProps.url = Lib.ensureLatestSearchUrl(targetTab.url || "", targetPrefix, queryFilter, targetOpts);
     }
     targetTab = await chrome.tabs.update(targetTab.id, updateProps);
     if (!updateProps.url) await reloadIfNotInjected(targetTab.id);
-    if (targetTab && typeof targetTab.windowId === "number") {
+    if (typeof targetTab?.windowId === "number") {
       await chrome.windows.update(targetTab.windowId, { focused: true }).catch(() => {});
     }
   } else {
-    targetTab = await chrome.tabs.create({ url: searchUrl, active: true });
+    targetTab = await chrome.tabs.create({ url: Lib.buildSearchUrl(targetPrefix, queryFilter, targetOpts), active: true });
   }
 
-  store.watchedTabId = targetTab && typeof targetTab.id === "number" ? targetTab.id : null;
-  store.lastHeartbeatAt = Date.now();
   if (enableMonitoring) {
     store.settings.enabled = true;
-    store.started = true;
+    Object.assign(store, { started: true, authRequired: false, lastAutoPausedToken: "" });
+    if (store.rateLimitedUntil <= Date.now()) store.rateLimitedUntil = 0;
   }
-  if (store.settings.enabled) await setTabKeepAlive(store.watchedTabId, true);
+  if (store.settings.enabled) {
+    store.watchedTabId = typeof targetTab?.id === "number" ? targetTab.id : null;
+    store.lastHeartbeatAt = Date.now();
+    await setTabKeepAlive(store.watchedTabId, true);
+  }
 
-  await Promise.all([
-    chrome.storage.local.set({ settings: store.settings, started: store.started }),
-    chrome.storage.session.set({
-      watchedTabId: store.watchedTabId,
-      lastHeartbeatAt: store.lastHeartbeatAt,
-    }),
-  ]);
-
-  await syncWatchdogAlarm(store.settings.enabled);
-  await updateBadge(store);
-  await broadcastState(store);
-  return buildPublicState(store, store.watchedTabId);
+  return finalizeMutation(store, {
+    local: { settings: store.settings, started: store.started, rateLimitedUntil: store.rateLimitedUntil },
+    session: {
+      watchedTabId: store.watchedTabId, lastHeartbeatAt: store.lastHeartbeatAt,
+      authRequired: store.authRequired, lastAutoPausedToken: store.lastAutoPausedToken,
+    },
+    prevWatchedTabId, xAccess, syncAlarm: true, tabId: store.watchedTabId,
+  });
 }
 
-function openOrFocusSearch(enableMonitoring) {
-  return enqueueMutation(() => openOrFocusSearchUnlocked(enableMonitoring));
+function validateSettingsUpdate(incoming, current) {
+  let targetPrefix = current.targetPrefix;
+  if (Object.hasOwn(incoming, "targetPrefix")) {
+    const norm = typeof incoming.targetPrefix === "string" ? Lib.normalizeTargetPrefix(incoming.targetPrefix) : "";
+    if (!norm) return { ok: false, error: "Invalid link prefix." };
+    targetPrefix = norm;
+  }
+  let queryFilter = current.queryFilter;
+  if (Object.hasOwn(incoming, "queryFilter")) {
+    const fRes = Lib.validateQueryFilter(incoming.queryFilter);
+    if (!fRes.ok) return { ok: false, error: fRes.error || "Invalid filter." };
+    queryFilter = fRes.value;
+  }
+  let aliasPrefixes = current.aliasPrefixes;
+  if (Object.hasOwn(incoming, "aliasPrefixes")) {
+    if (incoming.aliasPrefixes !== undefined && !Array.isArray(incoming.aliasPrefixes)) {
+      return { ok: false, error: "Alias prefixes must be a list." };
+    }
+    const rawAliases = incoming.aliasPrefixes || [];
+    const primary = Lib.parseTargetPrefix(targetPrefix);
+    const parsed = rawAliases.map((a) => (typeof a === "string" ? Lib.parseTargetPrefix(a) : null));
+    if (!primary || parsed.some((p) => !p || Boolean(p.queryParam) !== Boolean(primary.queryParam))) {
+      return { ok: false, error: "Invalid alias prefix." };
+    }
+    const unique = new Set(parsed.map((p) => p.prefix));
+    unique.delete(primary.prefix);
+    if (unique.size > 4) return { ok: false, error: "Up to 4 alias prefixes are supported." };
+    aliasPrefixes = Lib.normalizeAliases(rawAliases, primary);
+  } else if (targetPrefix !== current.targetPrefix) {
+    aliasPrefixes = [];
+  }
+  return { ok: true, targetPrefix, queryFilter, aliasPrefixes };
+}
+
+async function syncWatchedTabQuery(store, prevPrefix, prevOpts, session) {
+  try {
+    const tab = await chrome.tabs.get(store.watchedTabId);
+    if (tab && Lib.isTargetSearchUrl(tab.url || "", prevPrefix, prevOpts)) {
+      await chrome.tabs.update(store.watchedTabId, {
+        url: Lib.buildSearchUrl(store.settings.targetPrefix, store.settings.queryFilter, getTargetOpts(store.settings)),
+      }).catch(() => {});
+      return;
+    }
+  } catch {}
+  store.watchedTabId = null;
+  store.authRequired = false;
+  session.watchedTabId = null;
+  session.authRequired = false;
+}
+
+// Opened by hand from a notification or popup: don't open it a second time later.
+function markOpened(key) {
+  if (!key) return Promise.resolve();
+  return mutate(async (store) => {
+    if (Object.hasOwn(store.seenCodes, key)) {
+      const prev = store.seenCodes[key];
+      store.seenCodes[key] = typeof prev === "number" ? { ts: prev, status: "opened" }
+        : isPlainObj(prev) ? { ...prev, status: "opened" } : { ts: Date.now(), status: "opened" };
+    }
+    const item = store.history.find((h) => h && h.key === key);
+    if (item) item.opened = true;
+    await finalizeMutation(store, { local: { seenCodes: store.seenCodes, history: store.history }, updateToolbar: false });
+  });
+}
+
+// Browser start, install or update: find our search tab again, or pause if there is none.
+async function resumeOrPause(reloadTab) {
+  const store = await loadStore();
+  const prevWatchedTabId = store.watchedTabId;
+  const xAccess = await hasXAccess();
+
+  if (store.settings.enabled) {
+    const match = xAccess ? await findOwnSearchTab(store) : null;
+    if (typeof match?.id === "number") {
+      Object.assign(store, { watchedTabId: match.id, lastHeartbeatAt: Date.now(), authRequired: false });
+      await setTabKeepAlive(match.id, true);
+      if (reloadTab) await chrome.tabs.reload(match.id).catch(() => {});
+    } else {
+      store.watchedTabId = null;
+      store.settings.enabled = false;
+    }
+  }
+
+  await finalizeMutation(store, {
+    local: { settings: store.settings },
+    session: { watchedTabId: store.watchedTabId, lastHeartbeatAt: store.lastHeartbeatAt, authRequired: store.authRequired },
+    prevWatchedTabId, xAccess, syncAlarm: true, broadcast: false,
+  });
+}
+
+async function handleNotificationAction(notifId, buttonIndex = 0) {
+  try {
+    const entry = await popNotificationTarget(notifId);
+    if (entry) {
+      let targetUrl = entry.url;
+      if (buttonIndex === 1) {
+        const safeTweet = Lib.sanitizeTweetUrl(entry.tweetUrl || entry.postUrl || "");
+        targetUrl = safeTweet.tweetUrl || entry.url;
+      }
+      if (targetUrl && targetUrl === entry.url) await markOpened(entry.key);
+      if (targetUrl) await openTab(targetUrl, true, false);
+    }
+    await chrome.notifications.clear(notifId);
+  } catch {}
 }
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (!alarm || alarm.name !== WATCHDOG_ALARM) return;
-  const store = await loadStore();
-  if (!store.settings.enabled || store.watchedTabId == null) return;
 
-  const now = Date.now();
-  if (store.rateLimitedUntil > now) return;
+  await mutate(async (store) => {
+    if (!store.settings.enabled) return;
+    const xAccess = await hasXAccess();
+    if (!xAccess || store.watchedTabId == null || store.authRequired) return;
 
-  if (store.rateLimitedUntil > 0 && now >= store.rateLimitedUntil) {
-    const targetInfo = await enqueueMutation(async () => {
-      const latest = await loadStore();
-      if (!latest.settings.enabled || latest.watchedTabId == null) return null;
-      if (latest.rateLimitedUntil === 0 || latest.rateLimitedUntil > Date.now()) return null;
-      latest.rateLimitedUntil = 0;
-      latest.lastHeartbeatAt = Date.now();
-      await Promise.all([
-        chrome.storage.local.set({ rateLimitedUntil: 0 }),
-        chrome.storage.session.set({ lastHeartbeatAt: latest.lastHeartbeatAt }),
-      ]);
-      await updateBadge(latest);
-      await broadcastState(latest);
-      return { tabId: latest.watchedTabId, targetPrefix: latest.settings.targetPrefix };
-    });
-
-    if (targetInfo) {
-      await safeReloadWatchedTab(targetInfo.tabId, targetInfo.targetPrefix);
+    const now = Date.now();
+    if (store.rateLimitedUntil > 0 && now >= store.rateLimitedUntil) {
+      Object.assign(store, { rateLimitedUntil: 0, authRequired: false, lastHeartbeatAt: now });
+      await safeReloadWatchedTab(store);
+      await finalizeMutation(store, {
+        local: { rateLimitedUntil: 0 },
+        session: { watchedTabId: store.watchedTabId, lastHeartbeatAt: now, authRequired: false },
+        xAccess,
+      });
+    } else if (store.rateLimitedUntil <= now) {
+      const staleMs = Math.max(store.settings.intervalSec, Lib.MIN_INTERVAL_SEC) * 1000 + 12000;
+      // The tab may have planned a longer wait to spare X's quota: respect it.
+      if (now > store.nextReloadAt + 12000 && now - store.lastHeartbeatAt > staleMs) {
+        store.lastHeartbeatAt = now;
+        if (await safeReloadWatchedTab(store)) await chrome.storage.session.set({ lastHeartbeatAt: now });
+        else await finalizeMutation(store, { session: { watchedTabId: null, authRequired: false, lastHeartbeatAt: now }, xAccess });
+      }
     }
-    return;
-  }
-
-  const staleMs = Math.max(store.settings.intervalSec, Lib.MIN_INTERVAL_SEC) * 1000 + 12000;
-  // The tab may have planned a longer wait to spare X's quota: respect it.
-  const overdue = now > store.nextReloadAt + 12000;
-  if (overdue && now - store.lastHeartbeatAt > staleMs) {
-    await chrome.storage.session.set({ lastHeartbeatAt: now });
-    const reloaded = await safeReloadWatchedTab(
-      store.watchedTabId,
-      store.settings.targetPrefix
-    );
-    if (!reloaded) {
-      const latest = await loadStore();
-      await updateBadge(latest);
-      await broadcastState(latest);
-    }
-  }
+  });
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {
-  enqueueMutation(async () => {
-    const store = await loadStore();
-    if (store.watchedTabId === tabId) {
-      // Closing the watched tab is a clear "stop", so don't keep claiming to watch.
-      store.watchedTabId = null;
-      store.settings.enabled = false;
-      await Promise.all([
-        chrome.storage.local.set({ settings: store.settings }),
-        chrome.storage.session.set({ watchedTabId: null }),
-      ]);
-      await syncWatchdogAlarm(false);
-      await updateBadge(store);
-      await broadcastState(store);
-    }
+  mutate(async (store) => {
+    if (store.watchedTabId !== tabId) return;
+    Object.assign(store, { watchedTabId: null, authRequired: false });
+    store.settings.enabled = false;
+    await finalizeMutation(store, {
+      local: { settings: store.settings }, session: { watchedTabId: null, authRequired: false },
+      prevWatchedTabId: null, syncAlarm: true,
+    });
   }).catch(() => {});
 });
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
   if (!changeInfo || typeof changeInfo.url !== "string") return;
-  enqueueMutation(async () => {
-    const store = await loadStore();
-    if (
-      store.watchedTabId === tabId &&
-      !Lib.isTargetSearchUrl(changeInfo.url, store.settings.targetPrefix)
-    ) {
-      store.watchedTabId = null;
-      await chrome.storage.session.set({ watchedTabId: null });
-      await updateBadge(store);
-      await broadcastState(store);
+  mutate(async (store) => {
+    if (store.watchedTabId !== tabId) return;
+    if (Lib.isTargetSearchUrl(changeInfo.url, store.settings.targetPrefix, getTargetOpts(store.settings))) {
+      if (store.authRequired) {
+        store.authRequired = false;
+        store.lastHeartbeatAt = Date.now();
+        await finalizeMutation(store, { session: { authRequired: false, lastHeartbeatAt: store.lastHeartbeatAt } });
+      }
+      return;
     }
+    if (isXLoginRedirectUrl(changeInfo.url)) {
+      if (!store.authRequired) {
+        store.authRequired = true;
+        await finalizeMutation(store, { session: { authRequired: true } });
+      }
+      return;
+    }
+    const prevTabId = store.watchedTabId;
+    Object.assign(store, { watchedTabId: null, authRequired: false });
+    await finalizeMutation(store, { prevWatchedTabId: prevTabId, session: { watchedTabId: null, authRequired: false } });
   }).catch(() => {});
 });
 
-// Opened by hand from a notification: don't open it a second time later.
-function markOpened(key) {
-  if (!key) return Promise.resolve();
-  return enqueueMutation(async () => {
-    const store = await loadStore();
-    if (Object.hasOwn(store.seenCodes, key)) store.seenCodes[key].status = "opened";
-    const item = store.history.find((h) => h.key === key);
-    if (item) item.opened = true;
-    await chrome.storage.local.set({ seenCodes: store.seenCodes, history: store.history });
-    await broadcastState(store);
-  });
+chrome.notifications.onClicked.addListener((notifId) => handleNotificationAction(notifId, 0));
+if (!IS_FIREFOX && typeof chrome.notifications?.onButtonClicked?.addListener === "function") {
+  chrome.notifications.onButtonClicked.addListener((notifId, idx) => handleNotificationAction(notifId, idx));
 }
-
-chrome.notifications.onClicked.addListener(async (notifId) => {
-  try {
-    const entry = await popNotificationTarget(notifId, true);
-    if (entry && entry.url) {
-      await markOpened(entry.key);
-      await openTab(entry.url, true);
-    }
-    await chrome.notifications.clear(notifId);
-  } catch {
-    // Ignore notification click errors.
-  }
+chrome.notifications.onClosed.addListener(() => {
+  // Do not delete immediately — onClosed can race ahead of onClicked on Linux/Firefox.
+  sweepExpiredNotifications().catch(() => {});
 });
-
-chrome.notifications.onButtonClicked.addListener(async (notifId, buttonIndex) => {
-  try {
-    const entry = await popNotificationTarget(notifId, true);
-    if (entry) {
-      let targetUrl = entry.url;
-      if (buttonIndex === 1) {
-        const safePost = Lib.sanitizeTweetUrl(entry.tweetUrl);
-        targetUrl = safePost.tweetUrl || entry.url;
-      }
-      if (targetUrl === entry.url) await markOpened(entry.key);
-      if (targetUrl) await openTab(targetUrl, true);
-    }
-    await chrome.notifications.clear(notifId);
-  } catch {
-    // Ignore notification button errors.
-  }
-});
-
-chrome.notifications.onClosed.addListener((notifId) => {
-  chrome.storage.session.remove(`notif:${notifId}`).catch(() => {});
-});
-
-// Browser start, install or update: find our search tab again, or say we stopped.
-async function resumeOrPause(reloadTab) {
-  const store = await loadStore();
-  if (store.settings.enabled) {
-    const tabs = await chrome.tabs.query({
-      url: ["https://x.com/search*", "https://twitter.com/search*"],
-    });
-    const match = tabs.find((t) =>
-      Lib.isOwnSearchUrl(t.url || "", store.settings.targetPrefix)
-    );
-    if (match && typeof match.id === "number") {
-      store.watchedTabId = match.id;
-      store.lastHeartbeatAt = Date.now();
-      await setTabKeepAlive(match.id, true);
-      if (reloadTab) await chrome.tabs.reload(match.id).catch(() => {});
-    } else {
-      store.settings.enabled = false;
-      store.watchedTabId = null;
-    }
-  }
-  await Promise.all([
-    chrome.storage.local.set({ settings: store.settings }),
-    chrome.storage.session.set({
-      watchedTabId: store.watchedTabId,
-      lastHeartbeatAt: store.lastHeartbeatAt,
-    }),
-  ]);
-  await updateBadge(store);
-  await syncWatchdogAlarm(store.settings.enabled);
-}
 
 chrome.runtime.onInstalled.addListener((details) => {
-  // Browser updates fire this too, but only our own update kills the content script.
   const reloadTab = details.reason === "install" || details.reason === "update";
   enqueueMutation(async () => {
-    // Someone updating already knows how it works: skip the first-run screen.
     if (details.reason === "update") await chrome.storage.local.set({ started: true });
     await resumeOrPause(reloadTab);
   }).catch(() => {});
 });
+chrome.runtime.onStartup.addListener(() => { enqueueMutation(() => resumeOrPause(false)).catch(() => {}); });
 
-chrome.runtime.onStartup.addListener(() => {
-  enqueueMutation(() => resumeOrPause(false)).catch(() => {});
-});
+if (typeof chrome.permissions?.onAdded?.addListener === "function") {
+  chrome.permissions.onAdded.addListener((added) => {
+    if (!Array.isArray(added?.origins) || !added.origins.some(isXOrigin)) return;
 
-// Access to X was just allowed: the open X tab has to reload to get the content
-// script for good. The popup may have closed when the browser asked.
-chrome.permissions.onAdded.addListener(() => {
-  enqueueMutation(async () => {
-    const { settings, watchedTabId } = await loadStore();
-    if (!settings.enabled) return;
-    if (await isWatcherTabLive(watchedTabId, settings.targetPrefix)) {
-      await chrome.tabs.reload(watchedTabId);
-    } else {
-      await resumeOrPause(true);
-    }
-    await broadcastState(await loadStore());
-  }).catch(() => {});
-});
+    mutate(async (store) => {
+      let latest = store;
+      if (store.settings.enabled) {
+        if (await isWatcherTabLive(store.watchedTabId, store.settings)) {
+          await setTabKeepAlive(store.watchedTabId, true);
+          await chrome.tabs.reload(store.watchedTabId).catch(() => {});
+        } else {
+          await resumeOrPause(true);
+          latest = await loadStore();
+        }
+      }
+      await finalizeMutation(latest, { syncAlarm: true });
+    }).catch(() => {});
+  });
+}
+
+if (typeof chrome.permissions?.onRemoved?.addListener === "function") {
+  chrome.permissions.onRemoved.addListener((removed) => {
+    if (!Array.isArray(removed?.origins) || !removed.origins.some(isXOrigin)) return;
+
+    mutate(async (store) => {
+      const xAccess = await hasXAccess();
+      await finalizeMutation(store, { xAccess, syncAlarm: !xAccess });
+    }).catch(() => {});
+  });
+}
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || typeof msg !== "object") return false;
   if (!sender || sender.id !== chrome.runtime.id) {
-    sendResponse({ ok: false, reason: "unauthorized" });
+    sendResponse(UNAUTH);
     return false;
   }
 
   const fromExtPage = isExtensionPage(sender);
-  const senderTabId = sender.tab && typeof sender.tab.id === "number" ? sender.tab.id : null;
+  const senderTabId = typeof sender.tab?.id === "number" ? sender.tab.id : null;
 
   (async () => {
     switch (msg.type) {
       case "GET_STATE": {
-        const store = await loadStore();
-        return fromExtPage
-          ? buildPublicState(store, null)
-          : buildTabState(store, senderTabId);
+        const [store, xAccess] = await Promise.all([loadStore(), hasXAccess()]);
+        return fromExtPage ? buildPublicState(store, null, xAccess) : buildTabState(store, senderTabId);
       }
 
       case "UPDATE_SETTINGS": {
-        if (!fromExtPage) return { ok: false, reason: "unauthorized" };
-        return enqueueMutation(async () => {
-          const store = await loadStore();
-          const prevPrefix = store.settings.targetPrefix;
+        if (!fromExtPage) return UNAUTH;
+        return mutate(async (store) => {
+          const incoming = isPlainObj(msg.settings) ? msg.settings : {};
+          const v = validateSettingsUpdate(incoming, store.settings);
+          if (!v.ok) return { ok: false, error: v.error };
+
+          const prevPrefix = store.settings.targetPrefix, prevOpts = getTargetOpts(store.settings);
+          const prevSig = querySig(store.settings), prevWatchedTabId = store.watchedTabId;
+
           store.settings = normalizeSettings(
-            { ...store.settings, ...(msg.settings || {}) },
+            { ...store.settings, ...incoming, targetPrefix: v.targetPrefix, aliasPrefixes: v.aliasPrefixes, queryFilter: v.queryFilter },
             prevPrefix
           );
-          const prefixChanged = store.settings.targetPrefix !== prevPrefix;
 
-          await chrome.storage.local.set({ settings: store.settings });
-          if (prefixChanged && store.settings.enabled && store.watchedTabId != null) {
-            try {
-              const tab = await chrome.tabs.get(store.watchedTabId);
-              if (tab && /^https:\/\/(?:x|twitter)\.com\/search\/?/i.test(tab.url || "")) {
-                await chrome.tabs.update(store.watchedTabId, {
-                  url: Lib.buildSearchUrl(store.settings.targetPrefix),
-                });
-              }
-            } catch {
-              // Tab may no longer exist.
-            }
+          const local = { settings: store.settings };
+          if (Object.hasOwn(incoming, "queryFilter")) {
+            store.filtersByPrefix = updateFiltersByPrefix(store.filtersByPrefix, store.settings.targetPrefix, store.settings.queryFilter);
+            local.filtersByPrefix = store.filtersByPrefix;
           }
 
-          await syncWatchdogAlarm(store.settings.enabled);
-          await updateBadge(store);
-          await broadcastState(store);
-          return buildPublicState(store, null);
+          const queryChanged = querySig(store.settings) !== prevSig;
+          const session = {};
+          if (queryChanged) {
+            store.nextReloadAt = 0;
+            store.lastHeartbeatAt = Date.now();
+            Object.assign(session, { nextReloadAt: 0, lastHeartbeatAt: store.lastHeartbeatAt });
+          }
+          if (queryChanged && store.settings.enabled && store.watchedTabId != null) {
+            await syncWatchedTabQuery(store, prevPrefix, prevOpts, session);
+          }
+          return finalizeMutation(store, { local, session, prevWatchedTabId, syncAlarm: true });
         });
       }
 
+      case "OPEN_LINK": {
+        if (!fromExtPage) return UNAUTH;
+        if (!Lib.isSafeHttpsUrl(msg.url)) return { ok: false, reason: "invalid_url" };
+        const bg = Boolean(msg.background);
+        if (!(await openTab(msg.url, !bg, bg))) return { ok: false, reason: "open_failed" };
+        if (typeof msg.key === "string" && msg.key) await markOpened(msg.key);
+        return { ok: true };
+      }
+
       case "TOGGLE_ENABLED": {
-        return enqueueMutation(async () => {
-          const store = await loadStore();
-          if (!fromExtPage && !isAllowedXTab(sender, store.settings.targetPrefix)) {
-            return { ok: false, reason: "unauthorized" };
-          }
+        return mutate(async (store) => {
+          const prevWatchedTabId = store.watchedTabId;
+          const nextEnabled = typeof msg.enabled === "boolean" ? msg.enabled : !store.settings.enabled;
 
-          const nextEnabled =
-            typeof msg.enabled === "boolean" ? msg.enabled : !store.settings.enabled;
-
-          // Never clear an unexpired cooldown when pausing or resuming.
-          if (store.rateLimitedUntil <= Date.now()) {
-            store.rateLimitedUntil = 0;
+          if (!fromExtPage) {
+            const tabUrl = typeof sender.tab?.url === "string" ? sender.tab.url : "";
+            const allowed =
+              requireWatchedXTab(sender, store, { allowLoginPath: !nextEnabled }) ||
+              (isAllowedXTab(sender, store.settings) &&
+                Lib.isOwnSearchUrl(tabUrl, store.settings.targetPrefix, store.settings.queryFilter, getTargetOpts(store.settings)));
+            if (!allowed) return UNAUTH;
           }
+          if (store.rateLimitedUntil <= Date.now()) store.rateLimitedUntil = 0;
 
           if (nextEnabled) {
+            store.lastAutoPausedToken = "";
+            store.authRequired = false;
             if (fromExtPage) return openOrFocusSearchUnlocked(true, store);
             store.watchedTabId = senderTabId;
             store.lastHeartbeatAt = Date.now();
+            await setTabKeepAlive(store.watchedTabId, true);
           }
 
           store.settings.enabled = nextEnabled;
           store.started = true;
-          await setTabKeepAlive(store.watchedTabId, nextEnabled);
-          await Promise.all([
-            chrome.storage.local.set({
-              settings: store.settings,
-              rateLimitedUntil: store.rateLimitedUntil,
-              started: true,
-            }),
-            chrome.storage.session.set({
-              watchedTabId: store.watchedTabId,
-              lastHeartbeatAt: store.lastHeartbeatAt,
-            }),
-          ]);
-
-          await syncWatchdogAlarm(store.settings.enabled);
-          await updateBadge(store);
-          await broadcastState(store);
-          return fromExtPage
-            ? buildPublicState(store, null)
-            : buildTabState(store, senderTabId);
+          return finalizeMutation(store, {
+            local: { settings: store.settings, rateLimitedUntil: store.rateLimitedUntil, started: true },
+            session: {
+              watchedTabId: store.watchedTabId, lastHeartbeatAt: store.lastHeartbeatAt,
+              authRequired: store.authRequired, lastAutoPausedToken: store.lastAutoPausedToken,
+            },
+            prevWatchedTabId, syncAlarm: true, fromExtPage, tabId: senderTabId,
+          });
         });
       }
 
-      case "CLAIM_WATCHER": {
-        return enqueueMutation(async () => {
-          const store = await loadStore();
-          if (!isAllowedXTab(sender, store.settings.targetPrefix)) {
-            return buildTabState(store, senderTabId);
-          }
+      case "CLAIM_WATCHER":
+        return mutate(async (store) => {
           if (
-            !store.settings.enabled ||
-            !Lib.isOwnSearchUrl(sender.tab.url || "", store.settings.targetPrefix)
-          ) {
-            return buildTabState(store, senderTabId);
-          }
-          const alreadyLive = await isWatcherTabLive(
-            store.watchedTabId,
-            store.settings.targetPrefix
-          );
-          if (!alreadyLive || store.watchedTabId === senderTabId) {
+            !isAllowedXTab(sender, store.settings) || !store.settings.enabled ||
+            !Lib.isOwnSearchUrl(sender.tab.url || "", store.settings.targetPrefix, store.settings.queryFilter, getTargetOpts(store.settings))
+          ) return buildTabState(store, senderTabId);
+          if (!(await isWatcherTabLive(store.watchedTabId, store.settings)) || store.watchedTabId === senderTabId) {
+            const prevWatchedTabId = store.watchedTabId;
             store.watchedTabId = senderTabId;
             store.lastHeartbeatAt = Date.now();
-            await chrome.storage.session.set({
-              watchedTabId: store.watchedTabId,
-              lastHeartbeatAt: store.lastHeartbeatAt,
+            await setTabKeepAlive(senderTabId, true);
+            return finalizeMutation(store, {
+              session: { watchedTabId: senderTabId, lastHeartbeatAt: store.lastHeartbeatAt },
+              prevWatchedTabId, syncAlarm: true, fromExtPage: false, tabId: senderTabId,
             });
-            await syncWatchdogAlarm(true);
-            await setTabKeepAlive(store.watchedTabId, true);
-            await updateBadge(store);
-            await broadcastState(store);
           }
           return buildTabState(store, senderTabId);
         });
-      }
 
-      case "OPEN_OR_FOCUS_SEARCH": {
-        if (!fromExtPage) return { ok: false, reason: "unauthorized" };
-        return openOrFocusSearch(Boolean(msg.enable));
-      }
+      case "OPEN_OR_FOCUS_SEARCH":
+        if (!fromExtPage) return UNAUTH;
+        return enqueueMutation(() => openOrFocusSearchUnlocked(Boolean(msg.enable)));
 
-      case "MARK_OPENED": {
-        if (!fromExtPage) {
-          const store = await loadStore();
-          if (
-            senderTabId == null ||
-            senderTabId !== store.watchedTabId ||
-            !isAllowedXTab(sender, store.settings.targetPrefix)
-          ) {
-            return { ok: false, reason: "unauthorized" };
-          }
-        }
+      case "MARK_OPENED":
+        if (!fromExtPage && !requireWatchedXTab(sender, await loadStore())) return UNAUTH;
         await markOpened(typeof msg.key === "string" ? msg.key : "");
         return { ok: true };
-      }
 
-      case "HEARTBEAT": {
-        return enqueueMutation(async () => {
-          const store = await loadStore();
-          if (
-            !senderTabId ||
-            senderTabId !== store.watchedTabId ||
-            !isAllowedXTab(sender, store.settings.targetPrefix)
-          ) {
-            return { ok: false, reason: "unauthorized" };
-          }
+      case "HEARTBEAT":
+        return mutateWatchedX(sender, {}, async () => {
           const now = Date.now();
-          const planned = Number(msg.nextReloadAt) || 0;
-          await chrome.storage.session.set({
-            lastHeartbeatAt: now,
-            nextReloadAt: Math.min(planned, now + 150000),
-          });
+          await chrome.storage.session.set({ lastHeartbeatAt: now, nextReloadAt: Math.min(Number(msg.nextReloadAt) || 0, now + 150000) });
           return { ok: true };
         });
-      }
 
       case "CANDIDATE_FOUND":
-        return handleCandidate(msg, sender);
+        return processCandidate({
+          url: msg.url, tweetUrl: msg.tweetUrl || "", postUrl: msg.postUrl || msg.tweetUrl || "",
+          publishedAt: msg.publishedAt, isQuoted: Boolean(msg.isQuoted), allowAutoOpen: msg.allowAutoOpen !== false,
+          matchedPrefix: typeof msg.matchedPrefix === "string" ? msg.matchedPrefix : "",
+          snippet: msg.snippet || "", rawText: msg.rawText || "",
+        }, sender);
 
-      case "REPORT_RATE_LIMIT": {
-        return enqueueMutation(async () => {
-          const store = await loadStore();
-          if (
-            !senderTabId ||
-            senderTabId !== store.watchedTabId ||
-            !isAllowedXTab(sender, store.settings.targetPrefix)
-          ) {
-            return { ok: false, reason: "unauthorized" };
-          }
+      case "REPORT_AUTH_REQUIRED":
+        return mutateWatchedX(sender, { allowLoginPath: true }, (store) => {
+          store.authRequired = true;
+          return finalizeMutation(store, { session: { authRequired: true }, fromExtPage: false, tabId: senderTabId });
+        });
 
+      case "REPORT_RATE_LIMIT":
+        return mutateWatchedX(sender, {}, (store) => {
           const now = Date.now();
-          const nextErrors = store.consecutiveErrors + 1;
-          let untilMs;
-          if (Number.isFinite(msg.resetEpochSec) && msg.resetEpochSec * 1000 > now) {
-            untilMs = msg.resetEpochSec * 1000 + 5000;
-          } else {
-            const schedule =
-              msg.source === "dom_error" ? DOM_BACKOFF_SEC : HTTP_BACKOFF_SEC;
-            untilMs =
-              now + schedule[Math.min(nextErrors - 1, schedule.length - 1)] * 1000;
-          }
-
-          const clamped = Math.min(
-            now + MAX_COOLDOWN_MS,
-            Math.max(now + MIN_COOLDOWN_MS, untilMs)
+          store.consecutiveErrors += 1;
+          const schedule = msg.source === "dom_error" ? DOM_BACKOFF_SEC : HTTP_BACKOFF_SEC;
+          const untilMs = Number.isFinite(msg.resetEpochSec) && msg.resetEpochSec * 1000 > now
+            ? msg.resetEpochSec * 1000 + 5000
+            : now + pickBackoffMs(schedule, store.consecutiveErrors);
+          store.rateLimitedUntil = Math.max(
+            store.rateLimitedUntil, Math.min(now + MAX_COOLDOWN_MS, Math.max(now + MIN_COOLDOWN_MS, untilMs))
           );
-          store.rateLimitedUntil = Math.max(store.rateLimitedUntil, clamped);
-          store.consecutiveErrors = nextErrors;
-
-          await Promise.all([
-            chrome.storage.local.set({ rateLimitedUntil: store.rateLimitedUntil }),
-            chrome.storage.session.set({ consecutiveErrors: store.consecutiveErrors }),
-          ]);
-          await updateBadge(store);
-          await broadcastState(store);
-          return buildTabState(store, senderTabId);
+          return finalizeMutation(store, {
+            local: { rateLimitedUntil: store.rateLimitedUntil }, session: { consecutiveErrors: store.consecutiveErrors },
+            fromExtPage: false, tabId: senderTabId,
+          });
         });
-      }
 
-      case "SEARCH_HEALTHY": {
-        return enqueueMutation(async () => {
-          const store = await loadStore();
-          if (
-            !senderTabId ||
-            senderTabId !== store.watchedTabId ||
-            !isAllowedXTab(sender, store.settings.targetPrefix)
-          ) {
-            return { ok: false, reason: "unauthorized" };
-          }
-          if (store.rateLimitedUntil > Date.now()) {
-            return { ok: false, reason: "in_cooldown" };
-          }
-          if (store.consecutiveErrors !== 0) {
-            await chrome.storage.session.set({ consecutiveErrors: 0 });
-          }
-          return { ok: true };
+      case "SEARCH_HEALTHY":
+        return mutateWatchedX(sender, {}, async (store) => {
+          const session = {};
+          let authCleared = false;
+          if (store.authRequired) { store.authRequired = false; session.authRequired = false; authCleared = true; }
+          const inCooldown = store.rateLimitedUntil > Date.now();
+          if (!inCooldown && store.consecutiveErrors !== 0) { store.consecutiveErrors = 0; session.consecutiveErrors = 0; }
+          if (authCleared) await finalizeMutation(store, { session });
+          else if (Object.keys(session).length > 0) await chrome.storage.session.set(session);
+          return inCooldown ? { ok: false, reason: "in_cooldown" } : { ok: true };
         });
-      }
 
-      case "CLEAR_RATE_LIMIT": {
-        return enqueueMutation(async () => {
-          const store = await loadStore();
-          if (
-            !fromExtPage &&
-            (!senderTabId ||
-              senderTabId !== store.watchedTabId ||
-              !isAllowedXTab(sender, store.settings.targetPrefix))
-          ) {
-            return { ok: false, reason: "unauthorized" };
-          }
-          if (store.rateLimitedUntil > Date.now() && !fromExtPage) {
-            return { ok: false, reason: "unexpired" };
-          }
+      case "CLEAR_RATE_LIMIT":
+        return mutate(async (store) => {
+          if (!fromExtPage && !requireWatchedXTab(sender, store)) return UNAUTH;
+          if (!fromExtPage && store.rateLimitedUntil > Date.now()) return { ok: false, reason: "unexpired" };
           if (store.rateLimitedUntil !== 0) {
             store.rateLimitedUntil = 0;
-            await Promise.all([
-              chrome.storage.local.set({ rateLimitedUntil: 0 }),
-              chrome.storage.session.set({ lastHeartbeatAt: Date.now() }),
-            ]);
-            await updateBadge(store);
-            await broadcastState(store);
+            store.lastHeartbeatAt = Date.now();
+            return finalizeMutation(store, {
+              local: { rateLimitedUntil: 0 }, session: { lastHeartbeatAt: store.lastHeartbeatAt },
+              fromExtPage, tabId: senderTabId,
+            });
           }
-          return fromExtPage
-            ? buildPublicState(store, null)
-            : buildTabState(store, senderTabId);
+          const xAccess = await hasXAccess();
+          return fromExtPage ? buildPublicState(store, null, xAccess) : buildTabState(store, senderTabId);
         });
-      }
 
-      case "RETRY_NOW": {
-        if (!fromExtPage) return { ok: false, reason: "unauthorized" };
-        return enqueueMutation(async () => {
-          const store = await loadStore();
-          store.rateLimitedUntil = 0;
-          store.lastHeartbeatAt = Date.now();
-          await Promise.all([
-            chrome.storage.local.set({ rateLimitedUntil: 0 }),
-            chrome.storage.session.set({ lastHeartbeatAt: store.lastHeartbeatAt }),
-          ]);
-          await updateBadge(store);
-          await broadcastState(store);
-          if (store.watchedTabId != null) {
-            await safeReloadWatchedTab(store.watchedTabId, store.settings.targetPrefix);
-          }
-          return buildPublicState(store, null);
+      case "RETRY_NOW":
+        if (!fromExtPage) return UNAUTH;
+        return mutate(async (store) => {
+          Object.assign(store, { rateLimitedUntil: 0, authRequired: false, consecutiveErrors: 0, lastHeartbeatAt: Date.now() });
+          const xAccess = await hasXAccess();
+          if (store.watchedTabId != null && xAccess) await safeReloadWatchedTab(store);
+          return finalizeMutation(store, {
+            local: { rateLimitedUntil: 0 },
+            session: { watchedTabId: store.watchedTabId, lastHeartbeatAt: store.lastHeartbeatAt, authRequired: false, consecutiveErrors: 0 },
+            xAccess,
+          });
         });
-      }
 
-      case "CLEAR_HISTORY": {
-        if (!fromExtPage) return { ok: false, reason: "unauthorized" };
-        return enqueueMutation(async () => {
-          const store = await loadStore();
+      case "CLEAR_HISTORY":
+        if (!fromExtPage) return UNAUTH;
+        return mutate((store) => {
           store.history = [];
           store.sessionHits = 0;
-          await Promise.all([
-            chrome.storage.local.set({ history: [] }),
-            chrome.storage.session.set({ sessionHits: 0 }),
-          ]);
-          await updateBadge(store);
-          await broadcastState(store);
-          return buildPublicState(store, null);
+          return finalizeMutation(store, { local: { history: [] }, session: { sessionHits: 0 } });
         });
-      }
 
-      case "CLEAR_SEEN": {
-        if (!fromExtPage) return { ok: false, reason: "unauthorized" };
-        return enqueueMutation(async () => {
-          const store = await loadStore();
+      case "CLEAR_SEEN":
+        if (!fromExtPage) return UNAUTH;
+        return mutate(async (store) => {
           store.seenCodes = {};
           await chrome.storage.local.set({ seenCodes: {} });
           await broadcastMessage({ type: "SEEN_CLEARED" });
-          await broadcastState(store);
-          return buildPublicState(store, null);
+          return finalizeMutation(store, { updateToolbar: false });
         });
-      }
 
       case "TEST_ALERT": {
-        if (!fromExtPage) return { ok: false, reason: "unauthorized" };
+        if (!fromExtPage) return UNAUTH;
         const store = await loadStore();
-        const searchUrl = Lib.buildSearchUrl(store.settings.targetPrefix);
+        const searchUrl = Lib.buildSearchUrl(store.settings.targetPrefix, store.settings.queryFilter, getTargetOpts(store.settings));
         const [soundOk, notificationOk] = await Promise.all([
           playAlertSound(),
-          showMatchNotification(
-            { token: "TEST", url: searchUrl, tweetUrl: "" },
-            true
-          ),
+          showMatchNotification({ token: "TEST", url: searchUrl, tweetUrl: "" }, true),
         ]);
         return { ok: soundOk || notificationOk, soundOk, notificationOk };
       }
@@ -1184,9 +1029,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
   })()
     .then(sendResponse)
-    .catch((err) => {
-      sendResponse({ ok: false, error: String(err && err.message ? err.message : err) });
-    });
+    .catch((err) => sendResponse({ ok: false, error: String(err?.message || err) }));
 
   return true;
 });

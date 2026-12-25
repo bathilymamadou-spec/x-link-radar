@@ -7,36 +7,82 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const EXT_ROOT = path.resolve(__dirname, "../extension");
-const MATCHER_SRC = fs.readFileSync(path.join(EXT_ROOT, "src/lib/matcher.js"), "utf8");
 const BG_SRC = fs.readFileSync(path.join(EXT_ROOT, "src/background.js"), "utf8");
 const EXT_ID = "test-ext-id";
 const EXT_ORIGIN = `chrome-extension://${EXT_ID}/`;
-const WATCHED_URL = "https://x.com/search?q=https%3A%2F%2Fclaude.ai%2Freferral%2F&src=typed_query&f=live";
+const WATCHED_URL =
+  "https://x.com/search?q=https%3A%2F%2Fclaude.ai%2Freferral%2F&src=typed_query&f=live";
+const X_ORIGINS = ["https://x.com/*", "https://twitter.com/*"];
+const EXPECTED_CSP =
+  "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'";
 
-function createHarness(initialLocal = {}, initialSession = {}, initialTabs = [], { firefox = false } = {}) {
+function matchUrlPattern(pattern, url) {
+  if (!url || typeof url !== "string") return false;
+  const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*");
+  return new RegExp(`^${escaped}$`).test(url);
+}
+
+function createHarness(
+  initialLocal = {},
+  initialSession = {},
+  initialTabs = [],
+  {
+    firefox = false,
+    grantedOrigins = [...X_ORIGINS],
+    omitPermissionsContains = false,
+    permissionsContainsThrows = false,
+    hasOffscreen = true,
+    reloadThrows = false,
+    audioCtxFactory = null,
+  } = {}
+) {
   const localStore = structuredClone(initialLocal);
   const sessionStore = structuredClone(initialSession);
   const tabs = initialTabs.map((t) => ({ ...t }));
+  const originsSet = new Set(grantedOrigins);
   const createdTabs = [];
+  const updatedTabs = [];
   const reloadedTabs = [];
+  const windowFocusCalls = [];
   const notifications = [];
+  const clearedNotifs = [];
   const messageListeners = [];
   const notifClickListeners = [];
   const notifBtnListeners = [];
   const notifClosedListeners = [];
+  let notifBtnListenerRegistered = false;
   const removedListeners = [];
+  const updatedListeners = [];
   const installedListeners = [];
-  const permissionListeners = [];
+  const permissionAddedListeners = [];
+  const permissionRemovedListeners = [];
+  const accessLevels = { local: null, session: null };
+  const alarmState = { active: false, name: null, clears: 0, creates: 0 };
+  const runtimeMessages = [];
+  let sessionGetNullCalls = 0;
   let alarmListener = null;
   let clock = Date.parse("2026-12-24T18:00:00Z");
+  let nextTabId = 100;
 
-  function makeStorage(backing) {
+  function makeStorage(backing, levelKey) {
     return {
       async get(defaults) {
+        if (defaults === null || defaults === undefined) {
+          if (levelKey === "session") sessionGetNullCalls += 1;
+          return structuredClone(backing);
+        }
         if (typeof defaults === "string") {
-          return { [defaults]: backing[defaults] };
+          return Object.hasOwn(backing, defaults)
+            ? { [defaults]: structuredClone(backing[defaults]) }
+            : {};
         }
         const out = {};
+        if (Array.isArray(defaults)) {
+          for (const k of defaults) {
+            if (Object.hasOwn(backing, k)) out[k] = structuredClone(backing[k]);
+          }
+          return out;
+        }
         if (defaults && typeof defaults === "object") {
           for (const [k, v] of Object.entries(defaults)) {
             out[k] = Object.hasOwn(backing, k) ? structuredClone(backing[k]) : structuredClone(v);
@@ -49,30 +95,55 @@ function createHarness(initialLocal = {}, initialSession = {}, initialTabs = [],
           backing[k] = structuredClone(v);
         }
       },
-      async remove(key) {
-        delete backing[key];
+      async remove(keys) {
+        if (Array.isArray(keys)) {
+          for (const k of keys) delete backing[k];
+        } else {
+          delete backing[keys];
+        }
+      },
+      async setAccessLevel({ accessLevel }) {
+        accessLevels[levelKey] = accessLevel;
       },
     };
   }
 
-  const toolbar = { badge: null, icon: null, title: null };
+  const toolbar = { badge: null, icon: null, title: null, bgColor: null };
+  const permissions = {
+    onAdded: { addListener: (fn) => permissionAddedListeners.push(fn) },
+    onRemoved: { addListener: (fn) => permissionRemovedListeners.push(fn) },
+  };
+  if (!omitPermissionsContains) {
+    permissions.contains = async ({ origins = [] } = {}) => {
+      if (permissionsContainsThrows) throw new Error("permissions boom");
+      return origins.every((o) => originsSet.has(o));
+    };
+  }
+
   const chrome = {
     runtime: {
       id: EXT_ID,
       getURL: (p) => (firefox ? `moz-extension://${EXT_ID}/` : EXT_ORIGIN) + (p || ""),
       getContexts: async () => [{ contextType: "OFFSCREEN_DOCUMENT" }],
-      sendMessage: async () => ({ ok: true }),
+      sendMessage: async (payload) => {
+        runtimeMessages.push(payload);
+        return { ok: true };
+      },
       onInstalled: { addListener: (fn) => installedListeners.push(fn) },
       onStartup: { addListener: () => {} },
       onMessage: { addListener: (fn) => messageListeners.push(fn) },
     },
     storage: {
-      local: { ...makeStorage(localStore), async setAccessLevel() {} },
-      session: makeStorage(sessionStore),
+      local: makeStorage(localStore, "local"),
+      session: makeStorage(sessionStore, "session"),
     },
     tabs: {
-      async query() {
-        return tabs.map((t) => ({ ...t }));
+      async query(queryInfo = {}) {
+        if (!queryInfo || !queryInfo.url) return tabs.map((t) => ({ ...t }));
+        const patterns = Array.isArray(queryInfo.url) ? queryInfo.url : [queryInfo.url];
+        return tabs
+          .filter((t) => patterns.some((p) => matchUrlPattern(p, t.url)))
+          .map((t) => ({ ...t }));
       },
       async get(id) {
         const found = tabs.find((t) => t.id === id);
@@ -80,7 +151,7 @@ function createHarness(initialLocal = {}, initialSession = {}, initialTabs = [],
         return { ...found };
       },
       async create(opts) {
-        const t = { id: 100 + createdTabs.length, windowId: 1, url: opts.url };
+        const t = { id: nextTabId++, windowId: 1, url: opts.url, active: opts.active };
         createdTabs.push(opts);
         tabs.push(t);
         return t;
@@ -88,21 +159,23 @@ function createHarness(initialLocal = {}, initialSession = {}, initialTabs = [],
       async update(id, props) {
         const found = tabs.find((t) => t.id === id);
         if (!found) throw new Error("No tab");
+        updatedTabs.push({ id, props });
         Object.assign(found, props);
         return { ...found };
       },
       async reload(id) {
         reloadedTabs.push(id);
+        if (reloadThrows) throw new Error("Tab gone");
       },
       async sendMessage() {},
       onRemoved: { addListener: (fn) => removedListeners.push(fn) },
-      onUpdated: { addListener: () => {} },
+      onUpdated: { addListener: (fn) => updatedListeners.push(fn) },
     },
-    permissions: {
-      onAdded: { addListener: (fn) => permissionListeners.push(fn) },
-    },
+    permissions,
     windows: {
-      async update() {},
+      async update(windowId, props) {
+        windowFocusCalls.push({ windowId, props });
+      },
     },
     notifications: {
       async create(id, opts) {
@@ -112,27 +185,57 @@ function createHarness(initialLocal = {}, initialSession = {}, initialTabs = [],
         notifications.push({ id, opts });
         return id;
       },
-      async clear() {},
+      async clear(id) {
+        clearedNotifs.push(id);
+      },
       onClicked: { addListener: (fn) => notifClickListeners.push(fn) },
-      onButtonClicked: { addListener: (fn) => notifBtnListeners.push(fn) },
+      onButtonClicked: {
+        addListener: (fn) => {
+          notifBtnListenerRegistered = true;
+          notifBtnListeners.push(fn);
+        },
+      },
       onClosed: { addListener: (fn) => notifClosedListeners.push(fn) },
     },
     alarms: {
-      async create() {},
-      async clear() {},
-      onAlarm: { addListener: (fn) => { alarmListener = fn; } },
+      async get(name) {
+        return alarmState.active && alarmState.name === name ? { name } : undefined;
+      },
+      async create(name) {
+        alarmState.active = true;
+        alarmState.name = name;
+        alarmState.creates += 1;
+      },
+      async clear() {
+        alarmState.active = false;
+        alarmState.clears += 1;
+      },
+      onAlarm: {
+        addListener: (fn) => {
+          alarmListener = fn;
+        },
+      },
     },
     action: {
-      async setBadgeBackgroundColor() {},
-      async setBadgeText({ text }) { toolbar.badge = text; },
+      async setBadgeBackgroundColor({ color }) {
+        toolbar.bgColor = color;
+      },
+      async setBadgeText({ text }) {
+        toolbar.badge = text;
+      },
       async setBadgeTextColor() {},
-      async setIcon({ path }) { toolbar.icon = path[16]; },
-      async setTitle({ title }) { toolbar.title = title; },
-    },
-    offscreen: {
-      async createDocument() {},
+      async setIcon({ path: iconPath }) {
+        toolbar.icon = iconPath[16];
+      },
+      async setTitle({ title }) {
+        toolbar.title = title;
+      },
     },
   };
+
+  if (hasOffscreen && !firefox) {
+    chrome.offscreen = { async createDocument() {} };
+  }
 
   class FakeDate extends Date {
     constructor(...args) {
@@ -143,11 +246,17 @@ function createHarness(initialLocal = {}, initialSession = {}, initialTabs = [],
     }
   }
 
+  const importedScripts = [];
   const context = {
     chrome,
     Date: FakeDate,
     URL,
+    URLSearchParams,
+    TextEncoder,
+    TextDecoder,
+    Uint8Array,
     console,
+    crypto: globalThis.crypto,
     setTimeout,
     clearTimeout,
     Promise,
@@ -160,11 +269,28 @@ function createHarness(initialLocal = {}, initialSession = {}, initialTabs = [],
     Set,
     Map,
     Math,
-    importScripts: () => vm.runInContext(MATCHER_SRC, context),
+    JSON,
+    AudioContext: audioCtxFactory || undefined,
   };
+  if (!firefox) {
+    context.importScripts = (...scripts) => {
+      for (const s of scripts) {
+        importedScripts.push(s);
+        const abs = path.join(EXT_ROOT, "src", s);
+        vm.runInContext(fs.readFileSync(abs, "utf8"), context, { filename: abs });
+      }
+    };
+  }
   context.globalThis = context;
   vm.createContext(context);
-  vm.runInContext(BG_SRC, context);
+  if (firefox) {
+    // Firefox MV3 loads background.scripts in manifest order (no importScripts in event page).
+    for (const rel of ["lib/matcher.js", "lib/chime.js"]) {
+      const abs = path.join(EXT_ROOT, "src", rel);
+      vm.runInContext(fs.readFileSync(abs, "utf8"), context, { filename: abs });
+    }
+  }
+  vm.runInContext(BG_SRC, context, { filename: path.join(EXT_ROOT, "src/background.js") });
 
   function sendMessage(msg, sender) {
     return new Promise((resolve) => {
@@ -172,33 +298,72 @@ function createHarness(initialLocal = {}, initialSession = {}, initialTabs = [],
     });
   }
 
+  async function flush(ms = 20) {
+    await new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
   return {
     localStore,
     sessionStore,
     tabs,
+    originsSet,
     createdTabs,
+    updatedTabs,
     reloadedTabs,
+    windowFocusCalls,
     notifications,
+    clearedNotifs,
     toolbar,
+    hasNotifBtnListener: () => notifBtnListenerRegistered,
+    accessLevels,
+    alarmState,
+    runtimeMessages,
+    importedScripts,
+    getSessionGetNullCalls: () => sessionGetNullCalls,
+    context,
     sendMessage,
-    advanceMs: (ms) => { clock += ms; },
+    advanceMs: (ms) => {
+      clock += ms;
+    },
     now: () => clock,
+    flush,
     triggerAlarm: () => alarmListener && alarmListener({ name: "watchdog" }),
     clickNotif: (id) => Promise.all(notifClickListeners.map((fn) => fn(id))),
     clickNotifButton: (id, idx) => Promise.all(notifBtnListeners.map((fn) => fn(id, idx))),
+    closeNotif: (id) => Promise.all(notifClosedListeners.map((fn) => fn(id))),
+    updateTab: async (id, changeInfo) => {
+      const found = tabs.find((t) => t.id === id);
+      if (found && changeInfo && typeof changeInfo.url === "string") {
+        found.url = changeInfo.url;
+      }
+      updatedListeners.forEach((fn) => fn(id, changeInfo));
+      await flush();
+    },
     install: async (reason = "install") => {
       installedListeners.forEach((fn) => fn({ reason }));
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await flush();
+    },
+    grantOrigins: async (origins) => {
+      for (const o of origins) originsSet.add(o);
+      permissionAddedListeners.forEach((fn) => fn({ origins }));
+      await flush();
+    },
+    revokeOrigins: async (origins) => {
+      for (const o of origins) originsSet.delete(o);
+      permissionRemovedListeners.forEach((fn) => fn({ origins }));
+      await flush();
     },
     allowX: async () => {
-      permissionListeners.forEach((fn) => fn({ origins: ["https://x.com/*"] }));
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      for (const o of X_ORIGINS) originsSet.add(o);
+      permissionAddedListeners.forEach((fn) => fn({ origins: ["https://x.com/*"] }));
+      await flush();
     },
     closeTab: async (id) => {
-      tabs.splice(tabs.findIndex((t) => t.id === id), 1);
+      const idx = tabs.findIndex((t) => t.id === id);
+      if (idx >= 0) tabs.splice(idx, 1);
       removedListeners.forEach((fn) => fn(id));
       await sendMessage({ type: "GET_STATE" }, { id: EXT_ID, url: `${EXT_ORIGIN}src/popup.html` });
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await flush();
     },
     popupSender: { id: EXT_ID, url: `${EXT_ORIGIN}src/popup.html` },
     watchedSender: { id: EXT_ID, tab: { id: 1, url: WATCHED_URL } },
@@ -206,7 +371,40 @@ function createHarness(initialLocal = {}, initialSession = {}, initialTabs = [],
   };
 }
 
+const ON = { enabled: true, targetPrefix: "claude.ai/referral/", maxAgeSec: 120 };
+const watching = (settings = ON, opts = {}) =>
+  createHarness({ settings }, { watchedTabId: 1 }, [{ id: 1, url: WATCHED_URL }], opts);
+const post = (h, token, author, extra = {}) =>
+  h.sendMessage(
+    {
+      type: "CANDIDATE_FOUND",
+      key: `claude.ai/referral/${token}`,
+      url: `https://claude.ai/referral/${token}`,
+      tweetUrl: `https://x.com/${author}/status/123`,
+      publishedAt: h.now(),
+      ...extra,
+    },
+    h.watchedSender
+  );
+
 describe("background security and lifecycle hardening", () => {
+  it("imports matcher only in Chrome SW, defaults to Claude Pass, exposes X-only state, and restricts storage access", async () => {
+    const h = createHarness();
+    assert.deepEqual(h.importedScripts, ["lib/matcher.js"]);
+    assert.equal(h.accessLevels.local, "TRUSTED_CONTEXTS");
+    assert.equal(h.accessLevels.session, "TRUSTED_CONTEXTS");
+
+    const state = await h.sendMessage({ type: "GET_STATE" }, h.popupSender);
+    assert.equal(state.settings.targetPrefix, "claude.ai/referral/");
+    assert.equal("sources" in state.settings, false);
+    assert.equal("sourceState" in state, false);
+    assert.equal("savedRadars" in state.settings, false);
+    assert.deepEqual({ ...state.filtersByPrefix }, {});
+    assert.equal(state.hasXAccess, true);
+    assert.equal(await h.sendMessage({ type: "SAVE_RADAR", name: "X", targetPrefix: "lu.ma/" }, h.popupSender), null);
+    assert.equal(await h.sendMessage({ type: "DELETE_RADAR", id: "r1" }, h.popupSender), null);
+  });
+
   it("rejects unverified tcoFallback, malicious tweetUrl, and unauthorized senders", async () => {
     const h = createHarness(
       { settings: { enabled: true, targetPrefix: "claude.ai/referral/", maxAgeSec: 120 } },
@@ -214,7 +412,6 @@ describe("background security and lifecycle hardening", () => {
       [{ id: 1, url: WATCHED_URL }, { id: 2, url: WATCHED_URL }]
     );
 
-    // Unverified t.co fallback is rejected completely
     const tcoRes = await h.sendMessage(
       {
         type: "CANDIDATE_FOUND",
@@ -228,7 +425,6 @@ describe("background security and lifecycle hardening", () => {
     assert.equal(tcoRes.ok, false);
     assert.equal(h.createdTabs.length, 0);
 
-    // Malicious tweetUrl is stripped cleanly while valid referral is preserved
     const malRes = await h.sendMessage(
       {
         type: "CANDIDATE_FOUND",
@@ -241,23 +437,19 @@ describe("background security and lifecycle hardening", () => {
     );
     assert.equal(malRes.ok, true);
     assert.equal(malRes.item.tweetUrl, "");
+    assert.equal(malRes.item.postUrl, "");
     assert.equal(malRes.item.author, "");
+    assert.equal(malRes.item.source, "x");
+    assert.equal(malRes.item.matchedPrefix, "claude.ai/referral/");
 
-    // Content script cannot invoke privileged controls
     assert.equal(
       (await h.sendMessage({ type: "UPDATE_SETTINGS", settings: { targetPrefix: "evil.example/x/" } }, h.watchedSender)).reason,
       "unauthorized"
     );
-    assert.equal(
-      (await h.sendMessage({ type: "RETRY_NOW" }, h.watchedSender)).reason,
-      "unauthorized"
-    );
-    assert.equal(
-      (await h.sendMessage({ type: "CLEAR_SEEN" }, h.watchedSender)).reason,
-      "unauthorized"
-    );
+    assert.equal((await h.sendMessage({ type: "RETRY_NOW" }, h.watchedSender)).reason, "unauthorized");
+    assert.equal((await h.sendMessage({ type: "CLEAR_SEEN" }, h.watchedSender)).reason, "unauthorized");
+    assert.equal((await h.sendMessage({ type: "OPEN_LINK", url: "https://lu.ma/abc1" }, h.watchedSender)).reason, "unauthorized");
 
-    // Non-watched tab cannot inject candidates or rate limits
     assert.equal(
       (await h.sendMessage({ type: "CANDIDATE_FOUND", url: "https://claude.ai/referral/OtherCode1", publishedAt: h.now() }, h.otherTabSender)).reason,
       "unauthorized"
@@ -266,11 +458,24 @@ describe("background security and lifecycle hardening", () => {
       (await h.sendMessage({ type: "REPORT_RATE_LIMIT", source: "http_429" }, h.otherTabSender)).reason,
       "unauthorized"
     );
+    assert.equal(
+      (await h.sendMessage({ type: "REPORT_AUTH_REQUIRED" }, h.otherTabSender)).reason,
+      "unauthorized"
+    );
   });
 
   it("caps tab and notification floods and persists per-notification targets cleanly", async () => {
     const h = createHarness(
-      { settings: { enabled: true, targetPrefix: "claude.ai/referral/", autoOpen: true, notificationsEnabled: true, soundEnabled: true, maxAgeSec: 120 } },
+      {
+        settings: {
+          enabled: true,
+          targetPrefix: "claude.ai/referral/",
+          autoOpen: true,
+          notificationsEnabled: true,
+          soundEnabled: true,
+          maxAgeSec: 120,
+        },
+      },
       { watchedTabId: 1 },
       [{ id: 1, url: WATCHED_URL }]
     );
@@ -291,10 +496,9 @@ describe("background security and lifecycle hardening", () => {
     );
 
     assert.equal(results.filter((r) => r.ok).length, 20);
-    assert.equal(h.createdTabs.length, 2); // max 2/min enforced
-    assert.equal(h.notifications.length, 3); // max 3/min enforced
+    assert.equal(h.createdTabs.length, 2);
+    assert.equal(h.notifications.length, 3);
 
-    // Every created notification keeps its own clickable target
     const firstNotif = h.notifications[0];
     await h.clickNotifButton(firstNotif.id, 1);
     assert.match(h.createdTabs[h.createdTabs.length - 1].url, /^https:\/\/x\.com\/user\d+\/status\/\d+$/);
@@ -307,17 +511,16 @@ describe("background security and lifecycle hardening", () => {
       [{ id: 1, url: "https://bank.example/dashboard" }]
     );
 
-    // RETRY_NOW refuses to reload bank.example
-    await h.sendMessage({ type: "RETRY_NOW" }, h.popupSender);
+    const retryRes = await h.sendMessage({ type: "RETRY_NOW" }, h.popupSender);
     assert.equal(h.reloadedTabs.length, 0);
     assert.equal(h.sessionStore.watchedTabId, null);
+    assert.equal(retryRes.watchedTabId, null);
+    assert.equal(h.toolbar.badge, "!");
 
-    // Rebind to valid search tab
     h.tabs.push({ id: 5, url: WATCHED_URL });
     h.sessionStore.watchedTabId = 5;
     const sender5 = { id: EXT_ID, tab: { id: 5, url: WATCHED_URL } };
 
-    // Quoted token is skipped WITHOUT marking seen
     const qRes = await h.sendMessage(
       {
         type: "CANDIDATE_FOUND",
@@ -331,7 +534,6 @@ describe("background security and lifecycle hardening", () => {
     assert.equal(qRes.reason, "ignored_quoted");
     assert.equal(Object.hasOwn(h.localStore.seenCodes || {}, "claude.ai/referral/QuoteThenOrig"), false);
 
-    // Later direct post with same token succeeds
     const dRes = await h.sendMessage(
       {
         type: "CANDIDATE_FOUND",
@@ -344,7 +546,6 @@ describe("background security and lifecycle hardening", () => {
     );
     assert.equal(dRes.ok, true);
 
-    // Unknown age with maxAgeSec > 0 alerts without auto-opening
     const uRes = await h.sendMessage(
       {
         type: "CANDIDATE_FOUND",
@@ -371,43 +572,23 @@ describe("background security and lifecycle hardening", () => {
     assert.equal(h.localStore.rateLimitedUntil, start + 90000);
     assert.equal(h.sessionStore.consecutiveErrors, 1);
 
-    // Pausing does NOT clear unexpired cooldown
     await h.sendMessage({ type: "TOGGLE_ENABLED", enabled: false }, h.popupSender);
     assert.equal(h.localStore.rateLimitedUntil, start + 90000);
 
-    // Resuming and reporting another error escalates to 180s
     await h.sendMessage({ type: "TOGGLE_ENABLED", enabled: true }, h.popupSender);
     h.advanceMs(91000);
     await h.sendMessage({ type: "REPORT_RATE_LIMIT", source: "dom_error" }, h.watchedSender);
     assert.equal(h.sessionStore.consecutiveErrors, 2);
     assert.equal(h.localStore.rateLimitedUntil, h.now() + 180000);
 
-    // Alarm does not reload during active cooldown
     await h.triggerAlarm();
     assert.equal(h.reloadedTabs.length, 0);
   });
-
-  const ON = { enabled: true, targetPrefix: "claude.ai/referral/", maxAgeSec: 120 };
-  const watching = (settings = ON) =>
-    createHarness({ settings }, { watchedTabId: 1 }, [{ id: 1, url: WATCHED_URL }]);
-  const post = (h, token, author, extra = {}) =>
-    h.sendMessage(
-      {
-        type: "CANDIDATE_FOUND",
-        key: `claude.ai/referral/${token}`,
-        url: `https://claude.ai/referral/${token}`,
-        tweetUrl: `https://x.com/${author}/status/123`,
-        publishedAt: h.now(),
-        ...extra,
-      },
-      h.watchedSender
-    );
 
   it("does not let one spammer block or impersonate a genuine link", async () => {
     const h = watching();
     await post(h, "FakeLink01", "spammer");
     await post(h, "FakeLink02", "spammer");
-    // The spammer also reposts the genuine token inside a link-stuffed post.
     await post(h, "RealLink01", "spammer", { allowAutoOpen: false });
     assert.equal((await post(h, "RealLink01", "friend")).item.opened, true);
     assert.deepEqual(
@@ -435,23 +616,75 @@ describe("background security and lifecycle hardening", () => {
     assert.equal((await post(h, "SamePost01", "other")).reason, "duplicate");
   });
 
-  it("sends Firefox a notification it accepts, and opens the link when clicked", async () => {
+  it("sends Firefox a notification it accepts, skips autoDiscardable, and uses shared chime", async () => {
+    let oscillatorCount = 0;
+    const fakeAudioCtx = function () {
+      this.state = "running";
+      this.currentTime = 0;
+      this.destination = {};
+      this.resume = async () => {};
+      this.createOscillator = () => {
+        oscillatorCount += 1;
+        return {
+          type: "",
+          frequency: { setValueAtTime() {} },
+          connect() {},
+          start() {},
+          stop() {},
+        };
+      };
+      this.createGain = () => ({
+        gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {} },
+        connect() {},
+      });
+    };
+
     const h = createHarness(
-      { settings: { ...ON, autoOpen: false, notificationsEnabled: true } },
+      { settings: { ...ON, autoOpen: false, notificationsEnabled: true, soundEnabled: true } },
       { watchedTabId: 1 },
       [{ id: 1, url: WATCHED_URL }],
-      { firefox: true }
+      { firefox: true, hasOffscreen: false, audioCtxFactory: fakeAudioCtx }
     );
     await post(h, "Firefox01", "friend");
     assert.equal(h.notifications.length, 1);
+    assert.ok(oscillatorCount > 0, "expected shared XLinkRadarChime to run");
+
     await h.clickNotif(h.notifications[0].id);
     assert.equal(h.createdTabs.at(-1).url, "https://claude.ai/referral/Firefox01");
+
+    await h.sendMessage({ type: "TOGGLE_ENABLED", enabled: true }, h.popupSender);
+    assert.equal(
+      h.updatedTabs.some((u) => u.props && "autoDiscardable" in u.props),
+      false
+    );
   });
 
-  it("keeps the Firefox manifest in step with the Chrome one", () => {
+  it("keeps strict X-only manifest parity between Chrome and Firefox (no optional_host_permissions, no connect-src, no sources.js)", () => {
     const read = (name) => JSON.parse(fs.readFileSync(path.join(EXT_ROOT, name), "utf8"));
     const chromium = read("manifest.json");
     const firefox = read("manifest.firefox.json");
+    const pack = require("../scripts/pack.cjs");
+
+    assert.equal(chromium.content_security_policy.extension_pages, EXPECTED_CSP);
+    assert.equal(chromium.content_security_policy.extension_pages.includes("connect-src"), false);
+    assert.equal(firefox.content_security_policy.extension_pages, chromium.content_security_policy.extension_pages);
+    assert.equal(chromium.optional_host_permissions, undefined);
+    assert.equal(firefox.optional_host_permissions, undefined);
+    assert.deepEqual(firefox.background.scripts, [
+      "src/lib/matcher.js",
+      "src/lib/chime.js",
+      "src/background.js",
+    ]);
+    assert.equal(firefox.background.scripts.includes("src/lib/sources.js"), false);
+    assert.equal(firefox.homepage_url, chromium.homepage_url);
+    assert.ok(chromium.homepage_url && chromium.homepage_url.startsWith("https://"));
+    assert.deepEqual(firefox.browser_specific_settings.gecko.data_collection_permissions, {
+      required: ["none"],
+    });
+
+    const preflight = pack.runPreflight(path.resolve(__dirname, ".."));
+    assert.deepEqual(preflight.errors, []);
+
     delete chromium.minimum_chrome_version;
     delete firefox.browser_specific_settings;
     delete chromium.background;
@@ -485,15 +718,20 @@ describe("background security and lifecycle hardening", () => {
     assert.ok(h.createdTabs.length <= 20, String(h.createdTabs.length));
   });
 
-  it("never adopts a rigged search tab planted by a website", async () => {
+  it("never adopts a rigged search tab planted by a website or allows it to toggle enabled", async () => {
     const rigged =
       "https://x.com/search?q=claude.ai%2Freferral%2F%20from%3Aattacker&f=live";
     const h = createHarness({ settings: ON }, {}, [{ id: 9, url: rigged }]);
-    await h.sendMessage(
-      { type: "CLAIM_WATCHER" },
+    await h.sendMessage({ type: "CLAIM_WATCHER" }, { id: EXT_ID, tab: { id: 9, url: rigged } });
+    assert.notEqual(h.sessionStore.watchedTabId, 9);
+
+    const toggleRes = await h.sendMessage(
+      { type: "TOGGLE_ENABLED", enabled: true },
       { id: EXT_ID, tab: { id: 9, url: rigged } }
     );
-    assert.notEqual(h.sessionStore.watchedTabId, 9);
+    assert.equal(toggleRes.ok, false);
+    assert.equal(toggleRes.reason, "unauthorized");
+
     await h.sendMessage({ type: "TOGGLE_ENABLED", enabled: true }, h.popupSender);
     assert.equal(h.createdTabs[0].url, WATCHED_URL);
     assert.notEqual(h.sessionStore.watchedTabId, 9);
@@ -512,10 +750,7 @@ describe("background security and lifecycle hardening", () => {
 
   it("lets the watchdog respect a longer wait planned by the tab", async () => {
     const h = watching();
-    await h.sendMessage(
-      { type: "HEARTBEAT", nextReloadAt: h.now() + 110000 },
-      h.watchedSender
-    );
+    await h.sendMessage({ type: "HEARTBEAT", nextReloadAt: h.now() + 110000 }, h.watchedSender);
     h.advanceMs(60000);
     await h.triggerAlarm();
     assert.deepEqual(h.reloadedTabs, []);
@@ -529,6 +764,7 @@ describe("background security and lifecycle hardening", () => {
     await h.closeTab(1);
     assert.equal(h.localStore.settings.enabled, false);
     assert.equal(h.sessionStore.watchedTabId, null);
+    assert.equal(h.alarmState.active, false);
   });
 
   it("shows its state in the toolbar", async () => {
@@ -541,9 +777,14 @@ describe("background security and lifecycle hardening", () => {
     assert.match(h.toolbar.title, /paused/);
   });
 
-  it("marks a link as opened from the popup or the watched tab, nowhere else", async () => {
+  it("marks a link as opened from the popup or the watched tab, including legacy numeric seenCodes", async () => {
     for (const from of ["popupSender", "watchedSender"]) {
-      const item = { key: "k1", token: "Pass0001", url: "https://claude.ai/referral/Pass0001", opened: false };
+      const item = {
+        key: "k1",
+        token: "Pass0001",
+        url: "https://claude.ai/referral/Pass0001",
+        opened: false,
+      };
       const h = createHarness(
         {
           settings: ON,
@@ -560,10 +801,22 @@ describe("background security and lifecycle hardening", () => {
       assert.equal(h.localStore.history[0].opened, true, from);
       assert.equal(h.localStore.seenCodes.k1.status, "opened", from);
     }
+
+    const legacy = createHarness(
+      {
+        settings: ON,
+        history: [{ key: "legacy1", token: "Old1234", url: "https://claude.ai/referral/Old1234", opened: false }],
+        seenCodes: { legacy1: Date.parse("2026-12-24T17:00:00Z") },
+      },
+      { watchedTabId: 1 }
+    );
+    const res = await legacy.sendMessage({ type: "MARK_OPENED", key: "legacy1" }, legacy.popupSender);
+    assert.equal(res.ok, true);
+    assert.equal(legacy.localStore.seenCodes.legacy1.status, "opened");
+    assert.equal(legacy.localStore.history[0].opened, true);
   });
 
   it("picks the X tab up again once access to X is allowed", async () => {
-    const ON = { enabled: true, targetPrefix: "claude.ai/referral/" };
     for (const watchedTabId of [1, null]) {
       const h = createHarness({ settings: ON }, { watchedTabId }, [{ id: 1, url: WATCHED_URL }]);
       await h.allowX();
@@ -590,5 +843,928 @@ describe("background security and lifecycle hardening", () => {
     const updated = createHarness();
     await updated.install("update");
     assert.equal((await updated.sendMessage({ type: "GET_STATE" }, updated.popupSender)).started, true);
+  });
+});
+
+describe("v1.2 permissions, auth, badge, and legacy data resilience", () => {
+  it("handles permissions.contains fallback when missing and fails closed when it throws", async () => {
+    const minimal = createHarness(
+      { settings: { enabled: true, targetPrefix: "claude.ai/referral/" } },
+      { watchedTabId: 1 },
+      [{ id: 1, url: WATCHED_URL }],
+      { omitPermissionsContains: true }
+    );
+    const minState = await minimal.sendMessage({ type: "GET_STATE" }, minimal.popupSender);
+    assert.equal(minState.hasXAccess, true);
+
+    const broken = createHarness(
+      { settings: { enabled: true, targetPrefix: "claude.ai/referral/" } },
+      { watchedTabId: 1 },
+      [{ id: 1, url: WATCHED_URL }],
+      { permissionsContainsThrows: true }
+    );
+    const brokenState = await broken.sendMessage({ type: "GET_STATE" }, broken.popupSender);
+    assert.equal(brokenState.hasXAccess, false);
+    const openRes = await broken.sendMessage({ type: "OPEN_OR_FOCUS_SEARCH", enable: true }, broken.popupSender);
+    assert.equal(openRes.ok, false);
+    assert.equal(openRes.reason, "no_access");
+    const toggleRes = await broken.sendMessage({ type: "TOGGLE_ENABLED", enabled: true }, broken.popupSender);
+    assert.equal(toggleRes.ok, false);
+    assert.equal(toggleRes.reason, "no_access");
+  });
+
+  it("checks ALL X origins (not just x.com) and guards OPEN_OR_FOCUS_SEARCH without access", async () => {
+    const partial = createHarness(
+      { settings: { enabled: true, targetPrefix: "claude.ai/referral/" } },
+      { watchedTabId: 1 },
+      [{ id: 1, url: WATCHED_URL }],
+      { grantedOrigins: ["https://x.com/*"] }
+    );
+    const state = await partial.sendMessage({ type: "GET_STATE" }, partial.popupSender);
+    assert.equal(state.hasXAccess, false);
+    assert.equal(
+      (await partial.sendMessage({ type: "OPEN_OR_FOCUS_SEARCH", enable: false }, partial.popupSender)).reason,
+      "no_access"
+    );
+    await partial.install();
+    assert.equal(partial.toolbar.badge, "!");
+    assert.match(partial.toolbar.title, /X access needed/i);
+  });
+
+  it("handles X-only permissions.onAdded and permissions.onRemoved cleanly", async () => {
+    // Unrelated origin grant/revoke is ignored and never reloads the X tab.
+    const h = watching();
+    h.alarmState.active = true;
+    await h.grantOrigins(["https://example.com/*"]);
+    assert.deepEqual(h.reloadedTabs, []);
+    await h.revokeOrigins(["https://example.com/*"]);
+    assert.equal(h.alarmState.active, true);
+
+    // Revoking an X origin stops the alarm, shows "!" badge, keeps enabled/watchedTabId, and alarms do not reload.
+    await h.revokeOrigins(["https://twitter.com/*"]);
+    assert.equal(h.alarmState.active, false);
+    assert.equal(h.localStore.settings.enabled, true);
+    assert.equal(h.sessionStore.watchedTabId, 1);
+    assert.equal(h.toolbar.badge, "!");
+    assert.match(h.toolbar.title, /X access needed/i);
+    await h.triggerAlarm();
+    assert.deepEqual(h.reloadedTabs, []);
+    assert.equal(h.sessionStore.watchedTabId, 1);
+
+    // Re-granting the missing X origin revives the alarm, reloads the tab, and clears the "!" badge.
+    await h.grantOrigins(["https://twitter.com/*"]);
+    assert.equal(h.alarmState.active, true);
+    assert.deepEqual(h.reloadedTabs, [1]);
+    assert.equal(h.toolbar.badge, "");
+
+    // Reload errors during permissions.onAdded are caught gracefully.
+    const flaky = createHarness(
+      { settings: { enabled: true, targetPrefix: "claude.ai/referral/" } },
+      { watchedTabId: 1 },
+      [{ id: 1, url: WATCHED_URL }],
+      { reloadThrows: true }
+    );
+    await flaky.allowX();
+    assert.deepEqual(flaky.reloadedTabs, [1]);
+    assert.equal(flaky.toolbar.badge, "");
+  });
+
+  it("handles REPORT_AUTH_REQUIRED and clears authRequired on retry", async () => {
+    const h = watching();
+
+    const tabState = await h.sendMessage({ type: "REPORT_AUTH_REQUIRED" }, h.watchedSender);
+    assert.equal(tabState.authRequired, true);
+    assert.equal(h.toolbar.badge, "!");
+    assert.match(h.toolbar.icon, /paused/);
+    assert.match(h.toolbar.title, /sign in to X/i);
+
+    const pub = await h.sendMessage({ type: "GET_STATE" }, h.popupSender);
+    assert.equal(pub.authRequired, true);
+
+    const retried = await h.sendMessage({ type: "RETRY_NOW" }, h.popupSender);
+    assert.equal(retried.authRequired, false);
+    assert.equal(h.reloadedTabs.includes(1), true);
+    assert.equal(h.toolbar.badge, "");
+    assert.match(h.toolbar.icon, /watching/);
+  });
+
+  it("defensively filters corrupt history, strips legacy sources, and normalizes corrupt filtersByPrefix on load", async () => {
+    const rawFilters = {
+      "not a prefix": "valid",
+      "claude.ai/referral/": "since:2025-01-01",
+      "partiful.com/e/": "   ",
+      "discord.gg/": 123,
+      "https://lu.ma/": "  Paris ,  SF  ",
+    };
+    for (let i = 1; i <= 11; i++) {
+      rawFilters[`site${i}.example/drop/`] = `kw${i}`;
+    }
+
+    const h = createHarness(
+      {
+        settings: { enabled: false, targetPrefix: "claude.ai/referral/", sources: { x: true } },
+        filtersByPrefix: rawFilters,
+        history: [
+          null,
+          "bad",
+          42,
+          {},
+          { key: "missing-url" },
+          { key: "valid", token: "Valid123", url: "https://claude.ai/referral/Valid123", opened: false },
+        ],
+      },
+      { watchedTabId: null }
+    );
+    const state = await h.sendMessage({ type: "GET_STATE" }, h.popupSender);
+    assert.equal(state.history.length, 1);
+    assert.equal(state.history[0].token, "Valid123");
+    assert.equal("sources" in state.settings, false);
+
+    // 12 valid entries (lu.ma/ + site1..site11) -> keeps last 10 (site2..site11).
+    const keys = Object.keys(state.filtersByPrefix);
+    assert.equal(keys.length, 10);
+    assert.equal(keys[0], "site2.example/drop/");
+    assert.equal(keys[9], "site11.example/drop/");
+    assert.equal("lu.ma/" in state.filtersByPrefix, false);
+    assert.equal("not a prefix" in state.filtersByPrefix, false);
+  });
+});
+
+describe("v1.2 settings validation, filtersByPrefix, links, and prefix/alias switching", () => {
+  it("validates UPDATE_SETTINGS explicitly instead of silently falling back", async () => {
+    const h = createHarness({ settings: { enabled: false, targetPrefix: "testflight.apple.com/join/" } });
+    const badPrefix = await h.sendMessage(
+      { type: "UPDATE_SETTINGS", settings: { targetPrefix: "not a url" } },
+      h.popupSender
+    );
+    assert.equal(badPrefix.ok, false);
+    assert.ok(badPrefix.error);
+
+    const badFilter = await h.sendMessage(
+      { type: "UPDATE_SETTINGS", settings: { queryFilter: "since:2025-01-01" } },
+      h.popupSender
+    );
+    assert.equal(badFilter.ok, false);
+    assert.ok(badFilter.error);
+
+    const good = await h.sendMessage(
+      {
+        type: "UPDATE_SETTINGS",
+        settings: {
+          targetPrefix: "lu.ma/",
+          aliasPrefixes: ["luma.com/"],
+          queryFilter: "Paris",
+          openInBackground: true,
+        },
+      },
+      h.popupSender
+    );
+    assert.equal(good.settings.targetPrefix, "lu.ma/");
+    assert.deepEqual(Array.from(good.settings.aliasPrefixes), ["luma.com/"]);
+    assert.equal(good.settings.queryFilter, "Paris");
+    assert.equal(good.settings.openInBackground, true);
+    assert.deepEqual({ ...good.filtersByPrefix }, { "lu.ma/": "Paris" });
+    assert.match(good.defaultSearchUrl, /luma\.com/);
+    assert.match(good.defaultSearchUrl, /Paris/);
+  });
+
+  it("remembers filtersByPrefix per prefix, preserves prior prefix on preset switch, clears only current, and LRU-prunes at 10", async () => {
+    const h = createHarness({ settings: { enabled: false, targetPrefix: "claude.ai/referral/" } });
+
+    // 1. Save non-empty filter for Claude Pass.
+    const s1 = await h.sendMessage(
+      { type: "UPDATE_SETTINGS", settings: { queryFilter: "AI, pro" } },
+      h.popupSender
+    );
+    assert.deepEqual({ ...s1.filtersByPrefix }, { "claude.ai/referral/": "AI OR pro" });
+    assert.deepEqual({ ...h.localStore.filtersByPrefix }, { "claude.ai/referral/": "AI OR pro" });
+
+    // 2. Switch preset to Luma Events with empty remembered filter -> MUST preserve Claude's saved filter.
+    const s2 = await h.sendMessage(
+      {
+        type: "UPDATE_SETTINGS",
+        settings: {
+          targetPrefix: "lu.ma/",
+          aliasPrefixes: ["luma.com/"],
+          queryFilter: "",
+          autoOpen: false,
+          maxAgeSec: 3600,
+        },
+      },
+      h.popupSender
+    );
+    assert.equal(s2.settings.targetPrefix, "lu.ma/");
+    assert.equal(s2.settings.queryFilter, "");
+    assert.deepEqual({ ...s2.filtersByPrefix }, { "claude.ai/referral/": "AI OR pro" });
+
+    // 3. Save a filter on Luma -> both prefixes are stored in recency order.
+    const s3 = await h.sendMessage(
+      { type: "UPDATE_SETTINGS", settings: { queryFilter: "Paris, SF" } },
+      h.popupSender
+    );
+    assert.deepEqual(Object.keys(s3.filtersByPrefix), ["claude.ai/referral/", "lu.ma/"]);
+    assert.equal(s3.filtersByPrefix["lu.ma/"], "Paris OR SF");
+
+    // 4. Clearing filter on Luma deletes ONLY Luma's entry; Claude's entry remains untouched.
+    const s4 = await h.sendMessage(
+      { type: "UPDATE_SETTINGS", settings: { queryFilter: "" } },
+      h.popupSender
+    );
+    assert.deepEqual({ ...s4.filtersByPrefix }, { "claude.ai/referral/": "AI OR pro" });
+
+    // 5. Fill up to 10 entries, refresh oldest (Claude), then add an 11th -> second-oldest is evicted, Claude survives.
+    for (let i = 1; i <= 9; i++) {
+      await h.sendMessage(
+        { type: "UPDATE_SETTINGS", settings: { targetPrefix: `drop${i}.example/go/`, queryFilter: `tag${i}` } },
+        h.popupSender
+      );
+    }
+    let state = await h.sendMessage({ type: "GET_STATE" }, h.popupSender);
+    assert.equal(Object.keys(state.filtersByPrefix).length, 10);
+    assert.equal(Object.keys(state.filtersByPrefix)[0], "claude.ai/referral/");
+
+    // Switch back to Claude with its remembered filter -> moves Claude to most-recent end.
+    await h.sendMessage(
+      {
+        type: "UPDATE_SETTINGS",
+        settings: { targetPrefix: "claude.ai/referral/", aliasPrefixes: [], queryFilter: "AI OR pro" },
+      },
+      h.popupSender
+    );
+    // Add 11th distinct prefix -> evicts drop1.example/go/ (now oldest), keeps Claude at the end.
+    const s11 = await h.sendMessage(
+      { type: "UPDATE_SETTINGS", settings: { targetPrefix: "drop10.example/go/", queryFilter: "tag10" } },
+      h.popupSender
+    );
+    const finalKeys = Object.keys(s11.filtersByPrefix);
+    assert.equal(finalKeys.length, 10);
+    assert.equal("drop1.example/go/" in s11.filtersByPrefix, false);
+    assert.equal(s11.filtersByPrefix["claude.ai/referral/"], "AI OR pro");
+    assert.equal(finalKeys[0], "drop2.example/go/");
+    assert.equal(finalKeys[8], "claude.ai/referral/");
+    assert.equal(finalKeys[9], "drop10.example/go/");
+
+    // buildPublicState via GET_STATE matches stored map.
+    state = await h.sendMessage({ type: "GET_STATE" }, h.popupSender);
+    assert.deepEqual({ ...state.filtersByPrefix }, { ...s11.filtersByPrefix });
+  });
+
+  it("resets X reload state on active query change and refuses to hijack unrelated search tab", async () => {
+    const h = createHarness(
+      {
+        settings: {
+          enabled: true,
+          targetPrefix: "claude.ai/referral/",
+          queryFilter: "",
+        },
+      },
+      {
+        watchedTabId: 1,
+        nextReloadAt: Date.parse("2026-12-24T18:05:00Z"),
+      },
+      [{ id: 1, url: WATCHED_URL }]
+    );
+
+    const updated = await h.sendMessage(
+      { type: "UPDATE_SETTINGS", settings: { targetPrefix: "lu.ma/", aliasPrefixes: ["luma.com/"], queryFilter: "SF" } },
+      h.popupSender
+    );
+    assert.equal(updated.nextReloadAt, 0);
+    assert.equal(h.tabs[0].url.includes("lu.ma"), true);
+    assert.equal(h.tabs[0].url.includes("luma.com"), true);
+
+    // Unrelated search tab must not be hijacked when targetPrefix changes.
+    const hijack = createHarness(
+      { settings: { enabled: true, targetPrefix: "claude.ai/referral/" } },
+      { watchedTabId: 1 },
+      [{ id: 1, url: "https://x.com/search?q=cats&f=live" }]
+    );
+    await hijack.sendMessage(
+      { type: "UPDATE_SETTINGS", settings: { targetPrefix: "testflight.apple.com/join/" } },
+      hijack.popupSender
+    );
+    assert.equal(hijack.tabs[0].url, "https://x.com/search?q=cats&f=live");
+    assert.equal(hijack.sessionStore.watchedTabId, null);
+
+    // Paused switch clears stale watchedTabId.
+    const paused = createHarness(
+      { settings: { enabled: false, targetPrefix: "claude.ai/referral/" } },
+      { watchedTabId: 1 },
+      [{ id: 1, url: WATCHED_URL }]
+    );
+    await paused.sendMessage(
+      { type: "UPDATE_SETTINGS", settings: { targetPrefix: "partiful.com/e/" } },
+      paused.popupSender
+    );
+    assert.equal(paused.sessionStore.watchedTabId, null);
+  });
+
+  it("supports aliasPrefixes across candidate matching, updates, and tab authorization", async () => {
+    const lumaSearch =
+      "https://x.com/search?q=(https%3A%2F%2Flu.ma%2F%20OR%20https%3A%2F%2Fluma.com%2F)&src=typed_query&f=live";
+    const h = createHarness(
+      {
+        settings: {
+          enabled: true,
+          targetPrefix: "lu.ma/",
+          aliasPrefixes: ["luma.com/"],
+          autoOpen: true,
+          maxAgeSec: 120,
+        },
+      },
+      { watchedTabId: 1 },
+      [{ id: 1, url: lumaSearch }]
+    );
+    const sender = { id: EXT_ID, tab: { id: 1, url: lumaSearch } };
+    const r1 = await h.sendMessage(
+      {
+        type: "CANDIDATE_FOUND",
+        url: "https://luma.com/myevent123",
+        tweetUrl: "https://x.com/host/status/99",
+        snippet: "Join us\u202E\n\ttomorrow! https://t.co/xyz",
+        publishedAt: h.now(),
+      },
+      sender
+    );
+    assert.equal(r1.ok, true);
+    assert.equal(r1.item.matchedPrefix, "luma.com/");
+    assert.equal(r1.item.key, "lu.ma/myevent123");
+    assert.equal(r1.item.snippet, "Join us tomorrow!");
+
+    // Same event under primary prefix deduplicates cleanly.
+    const r2 = await h.sendMessage(
+      {
+        type: "CANDIDATE_FOUND",
+        url: "https://lu.ma/myevent123",
+        tweetUrl: "https://x.com/other/status/100",
+        publishedAt: h.now(),
+      },
+      sender
+    );
+    assert.equal(r2.ok, false);
+    assert.equal(r2.reason, "duplicate");
+  });
+
+  it("handles Google Forms /viewform and mixed-case custom paths end-to-end through CANDIDATE_FOUND", async () => {
+    // 1. Google Forms with 120-char token and /viewform canonical URL & dedup key.
+    const tok120 = "1FAIpQLSe" + "AbCdEf0123456789_-".repeat(6) + "XYZ";
+    assert.equal(tok120.length, 120);
+    const formsSearch =
+      "https://x.com/search?q=https%3A%2F%2Fdocs.google.com%2Fforms%2Fd%2Fe%2F&src=typed_query&f=live";
+    const formsH = createHarness(
+      {
+        settings: {
+          enabled: true,
+          targetPrefix: "docs.google.com/forms/d/e/",
+          aliasPrefixes: [],
+          autoOpen: false,
+          maxAgeSec: 120,
+        },
+      },
+      { watchedTabId: 1 },
+      [{ id: 1, url: formsSearch }]
+    );
+    const formsSender = { id: EXT_ID, tab: { id: 1, url: formsSearch } };
+    const formHit = await formsH.sendMessage(
+      {
+        type: "CANDIDATE_FOUND",
+        url: `https://docs.google.com/forms/d/e/${tok120}/viewform?usp=sf_link`,
+        tweetUrl: "https://x.com/org/status/555",
+        snippet: "Apply now",
+        publishedAt: formsH.now(),
+      },
+      formsSender
+    );
+    assert.equal(formHit.ok, true);
+    assert.equal(formHit.item.token, tok120);
+    assert.equal(formHit.item.key, `docs.google.com/forms/d/e/${tok120}`);
+    assert.equal(formHit.item.url, `https://docs.google.com/forms/d/e/${tok120}/viewform`);
+    assert.equal(formHit.item.matchedPrefix, "docs.google.com/forms/d/e/");
+
+    // Same form without /viewform deduplicates cleanly, and /edit is rejected.
+    const formDup = await formsH.sendMessage(
+      {
+        type: "CANDIDATE_FOUND",
+        url: `https://docs.google.com/forms/d/e/${tok120}`,
+        tweetUrl: "https://x.com/org/status/556",
+        publishedAt: formsH.now(),
+      },
+      formsSender
+    );
+    assert.equal(formDup.ok, false);
+    assert.equal(formDup.reason, "duplicate");
+
+    const formEdit = await formsH.sendMessage(
+      {
+        type: "CANDIDATE_FOUND",
+        url: `https://docs.google.com/forms/d/e/${tok120}/edit`,
+        tweetUrl: "https://x.com/org/status/557",
+        publishedAt: formsH.now(),
+      },
+      formsSender
+    );
+    assert.equal(formEdit.ok, false);
+    assert.equal(formEdit.reason, "invalid_url");
+
+    // 2. Mixed-case custom path preserves exact case and rejects wrong-case path.
+    const customSearch =
+      "https://x.com/search?q=https%3A%2F%2Fexample.com%2FInvite%2F&src=typed_query&f=live";
+    const customH = createHarness(
+      {
+        settings: {
+          enabled: true,
+          targetPrefix: "example.com/Invite/",
+          aliasPrefixes: [],
+          autoOpen: false,
+          maxAgeSec: 120,
+        },
+      },
+      { watchedTabId: 1 },
+      [{ id: 1, url: customSearch }]
+    );
+    const customSender = { id: EXT_ID, tab: { id: 1, url: customSearch } };
+
+    const wrongCase = await customH.sendMessage(
+      {
+        type: "CANDIDATE_FOUND",
+        url: "https://example.com/invite/AbC123",
+        tweetUrl: "https://x.com/host/status/700",
+        publishedAt: customH.now(),
+      },
+      customSender
+    );
+    assert.equal(wrongCase.ok, false);
+    assert.equal(wrongCase.reason, "invalid_url");
+
+    const exactCase = await customH.sendMessage(
+      {
+        type: "CANDIDATE_FOUND",
+        url: "https://example.com/Invite/AbC123",
+        tweetUrl: "https://x.com/host/status/701",
+        publishedAt: customH.now(),
+      },
+      customSender
+    );
+    assert.equal(exactCase.ok, true);
+    assert.equal(exactCase.item.token, "AbC123");
+    assert.equal(exactCase.item.key, "example.com/Invite/AbC123");
+    assert.equal(exactCase.item.url, "https://example.com/Invite/AbC123");
+    assert.equal(exactCase.item.matchedPrefix, "example.com/Invite/");
+  });
+
+  it("handles OPEN_LINK validation, background open without window focus, and markOpened", async () => {
+    const h = createHarness({
+      settings: ON,
+      history: [{ key: "claude.ai/referral/BgCode1", token: "BgCode1", url: "https://claude.ai/referral/BgCode1", opened: false }],
+      seenCodes: { "claude.ai/referral/BgCode1": { ts: Date.parse("2026-12-24T18:00:00Z"), status: "notified" } },
+    });
+
+    assert.equal(
+      (await h.sendMessage({ type: "OPEN_LINK", url: "javascript:alert(1)" }, h.popupSender)).ok,
+      false
+    );
+    assert.equal(
+      (await h.sendMessage({ type: "OPEN_LINK", url: "http://claude.ai/referral/BgCode1" }, h.popupSender)).ok,
+      false
+    );
+
+    const bgRes = await h.sendMessage(
+      { type: "OPEN_LINK", url: "https://claude.ai/referral/BgCode1", background: true, key: "claude.ai/referral/BgCode1" },
+      h.popupSender
+    );
+    assert.equal(bgRes.ok, true);
+    assert.equal(h.createdTabs[0].active, false);
+    assert.equal(h.windowFocusCalls.length, 0);
+    assert.equal(h.localStore.history[0].opened, true);
+    assert.equal(h.localStore.seenCodes["claude.ai/referral/BgCode1"].status, "opened");
+
+    // Auto-open with openInBackground: true creates inactive tab.
+    const hAuto = watching({ ...ON, openInBackground: true, pauseAfterAutoOpen: true });
+    await post(hAuto, "AutoBg01", "alice");
+    assert.equal(hAuto.createdTabs[0].active, false);
+    assert.equal(hAuto.windowFocusCalls.length, 0);
+    assert.equal(hAuto.localStore.settings.enabled, false);
+    assert.equal(hAuto.sessionStore.lastAutoPausedToken, "AutoBg01");
+  });
+});
+
+describe("v1.2 notifications race, seenCodes eviction, and X filter re-check", () => {
+  it("keeps notification target alive across onClosed -> onClicked race and uses bounded notifTargets TTL map (no get(null))", async () => {
+    const h = createHarness(
+      { settings: { enabled: true, targetPrefix: "claude.ai/referral/", autoOpen: false, notificationsEnabled: true } },
+      {
+        watchedTabId: 1,
+        notifTargets: {
+          "xlr-stale-1": { url: "https://claude.ai/referral/Stale1", createdAt: Date.parse("2026-12-24T17:40:00Z") },
+        },
+      },
+      [{ id: 1, url: WATCHED_URL }]
+    );
+
+    await h.sendMessage(
+      {
+        type: "CANDIDATE_FOUND",
+        url: "https://claude.ai/referral/LongToken_1234567890123456789012345678901234567890",
+        tweetUrl: "https://x.com/alice/status/1",
+        snippet: "Hello\u202E world",
+        publishedAt: h.now(),
+      },
+      h.watchedSender
+    );
+    assert.equal(h.notifications.length, 1);
+    const notif = h.notifications[0];
+    assert.ok(notif.id.startsWith("xlr-LongToken_1234567890123456789012-"), notif.id);
+    assert.equal(notif.opts.message, "https://claude.ai/referral/LongToken_1234567890123456789012345678901234567890\nHello world");
+    assert.equal("xlr-stale-1" in h.sessionStore.notifTargets, false); // stale entry swept
+    assert.equal(h.getSessionGetNullCalls(), 0);
+
+    // Direct check for slash/punctuation sanitization in notifId.
+    await h.context.showMatchNotification({
+      token: "bad/tok!with$chars",
+      key: "k-bad",
+      url: "https://claude.ai/referral/SafeCode1",
+      tweetUrl: "https://x.com/alice/status/1",
+      source: "x",
+    });
+    assert.match(h.notifications[1].id, /^xlr-bad_tok_with_chars-\d+-\d+$/);
+
+    // onClosed fires BEFORE onClicked (Linux/Firefox libnotify race).
+    await h.closeNotif(notif.id);
+    assert.ok(notif.id in h.sessionStore.notifTargets);
+    await h.clickNotif(notif.id);
+    assert.equal(h.createdTabs.length, 1);
+
+    // Bounded to MAX_NOTIF_TARGETS = 30 newest entries.
+    for (let i = 0; i < 35; i++) {
+      h.advanceMs(100);
+      await h.context.showMatchNotification({
+        token: `Cap${i}`,
+        key: `k-cap-${i}`,
+        url: `https://claude.ai/referral/CapTok${i}`,
+        tweetUrl: "https://x.com/alice/status/1",
+        source: "x",
+      });
+    }
+    assert.equal(Object.keys(h.sessionStore.notifTargets).length, 30);
+    assert.equal(h.getSessionGetNullCalls(), 0);
+  });
+
+  it("preserves opened seenCodes over notified entries when evicting past 1000", async () => {
+    const baseTs = Date.parse("2026-12-24T17:00:00Z");
+    const seenCodes = {};
+    for (let i = 0; i < 600; i++) {
+      seenCodes[`k-open-${i}`] = { ts: baseTs + i, status: "opened" };
+    }
+    for (let i = 0; i < 405; i++) {
+      seenCodes[`k-notif-${i}`] = { ts: baseTs + 10000 + i, status: "notified" };
+    }
+
+    const h = createHarness(
+      { settings: { enabled: true, targetPrefix: "claude.ai/referral/", autoOpen: false }, seenCodes },
+      { watchedTabId: 1 },
+      [{ id: 1, url: WATCHED_URL }]
+    );
+    await h.sendMessage(
+      {
+        type: "CANDIDATE_FOUND",
+        url: "https://claude.ai/referral/FreshEvict1",
+        tweetUrl: "https://x.com/alice/status/1",
+        publishedAt: h.now(),
+      },
+      h.watchedSender
+    );
+
+    const keys = Object.keys(h.localStore.seenCodes);
+    assert.equal(keys.length, 1000);
+    // All 600 older "opened" entries survive; oldest "notified" entries were evicted.
+    assert.equal(keys.filter((k) => k.startsWith("k-open-")).length, 600);
+    assert.equal("k-notif-0" in h.localStore.seenCodes, false);
+    assert.equal("claude.ai/referral/FreshEvict1" in h.localStore.seenCodes, true);
+  });
+
+  it("runs expired-cooldown recovery safely when watched tab navigated away", async () => {
+    const expired = createHarness(
+      {
+        settings: { enabled: true, targetPrefix: "claude.ai/referral/" },
+        rateLimitedUntil: Date.parse("2026-12-24T17:59:00Z"),
+      },
+      { watchedTabId: 1 },
+      [{ id: 1, url: "https://x.com/home" }]
+    );
+    await expired.triggerAlarm();
+    await expired.flush();
+    assert.equal(expired.localStore.rateLimitedUntil, 0);
+    assert.equal(expired.sessionStore.watchedTabId, null);
+    assert.equal(expired.toolbar.badge, "!");
+  });
+
+  it("re-checks from:/-from:, excludes, and accent-insensitive exclusions on X candidates", async () => {
+    const h = createHarness(
+      {
+        settings: {
+          enabled: true,
+          targetPrefix: "claude.ai/referral/",
+          queryFilter: "from:@alice -spam -montreal",
+          autoOpen: false,
+        },
+      },
+      { watchedTabId: 1 },
+      [{ id: 1, url: WATCHED_URL }]
+    );
+    const wrongAuthor = await h.sendMessage(
+      {
+        type: "CANDIDATE_FOUND",
+        url: "https://claude.ai/referral/WrongAuth1",
+        tweetUrl: "https://x.com/bob/status/1",
+        snippet: "great drop",
+        publishedAt: h.now(),
+      },
+      h.watchedSender
+    );
+    assert.equal(wrongAuthor.reason, "filtered_out");
+
+    const excluded = await h.sendMessage(
+      {
+        type: "CANDIDATE_FOUND",
+        url: "https://claude.ai/referral/HasSpam1",
+        tweetUrl: "https://x.com/alice/status/2",
+        snippet: "this is spam link",
+        publishedAt: h.now(),
+      },
+      h.watchedSender
+    );
+    assert.equal(excluded.reason, "filtered_out");
+
+    const accentedExcluded = await h.sendMessage(
+      {
+        type: "CANDIDATE_FOUND",
+        url: "https://claude.ai/referral/HasMtl01",
+        tweetUrl: "https://x.com/alice/status/3",
+        snippet: "Meetup à Montréal ce soir",
+        publishedAt: h.now(),
+      },
+      h.watchedSender
+    );
+    assert.equal(accentedExcluded.reason, "filtered_out");
+
+    const good = await h.sendMessage(
+      {
+        type: "CANDIDATE_FOUND",
+        url: "https://claude.ai/referral/GoodDrop1",
+        tweetUrl: "https://x.com/alice/status/4",
+        snippet: "here is a real drop",
+        publishedAt: h.now(),
+      },
+      h.watchedSender
+    );
+    assert.equal(good.ok, true);
+  });
+
+  it("preserves alias matchedPrefix, accepts login-redirect auth, and enforces Firefox/isExtensionPage guards", async () => {
+    // 1. Preserves validated alias matchedPrefix even when candidate url is already canonicalized, rejects spoofed prefix.
+    const lumaSearch =
+      "https://x.com/search?q=(https%3A%2F%2Flu.ma%2F%20OR%20https%3A%2F%2Fluma.com%2F)&src=typed_query&f=live";
+    const aliasH = createHarness(
+      {
+        settings: {
+          enabled: true,
+          targetPrefix: "lu.ma/",
+          aliasPrefixes: ["luma.com/"],
+          autoOpen: false,
+          maxAgeSec: 120,
+        },
+      },
+      { watchedTabId: 1 },
+      [{ id: 1, url: lumaSearch }]
+    );
+    const lumaSender = { id: EXT_ID, tab: { id: 1, url: lumaSearch } };
+    const keptAlias = await aliasH.sendMessage(
+      {
+        type: "CANDIDATE_FOUND",
+        url: "https://lu.ma/ev9999",
+        matchedPrefix: "luma.com/",
+        tweetUrl: "https://x.com/host/status/1",
+        publishedAt: aliasH.now(),
+      },
+      lumaSender
+    );
+    assert.equal(keptAlias.ok, true);
+    assert.equal(keptAlias.item.matchedPrefix, "luma.com/");
+
+    const spoofAlias = await aliasH.sendMessage(
+      {
+        type: "CANDIDATE_FOUND",
+        url: "https://lu.ma/ev8888",
+        matchedPrefix: "evil.example/",
+        tweetUrl: "https://x.com/host/status/2",
+        publishedAt: aliasH.now(),
+      },
+      lumaSender
+    );
+    assert.equal(spoofAlias.ok, true);
+    assert.equal(spoofAlias.item.matchedPrefix, "lu.ma/");
+
+    // 2. REPORT_AUTH_REQUIRED accepts login-path redirects for watchedTabId; tabs.onUpdated preserves watchedTabId on login redirect.
+    const authH = createHarness(
+      { settings: { enabled: true, targetPrefix: "claude.ai/referral/" } },
+      { watchedTabId: 1 },
+      [{ id: 1, url: WATCHED_URL }]
+    );
+    await authH.updateTab(1, { url: "https://x.com/i/flow/login" });
+    assert.equal(authH.sessionStore.watchedTabId, 1);
+    assert.equal(authH.sessionStore.authRequired, true);
+    const loginRes = await authH.sendMessage(
+      { type: "REPORT_AUTH_REQUIRED" },
+      { id: EXT_ID, tab: { id: 1, url: "https://x.com/i/flow/login?next=/search" } }
+    );
+    assert.equal(loginRes.authRequired, true);
+    assert.equal(
+      (
+        await authH.sendMessage(
+          { type: "REPORT_AUTH_REQUIRED" },
+          { id: EXT_ID, tab: { id: 1, url: "https://x.com/home" } }
+        )
+      ).reason,
+      "unauthorized"
+    );
+    assert.equal(
+      (
+        await authH.sendMessage(
+          { type: "REPORT_AUTH_REQUIRED" },
+          { id: EXT_ID, tab: { id: 99, url: "https://x.com/login" } }
+        )
+      ).reason,
+      "unauthorized"
+    );
+
+    // 3. Firefox skips notifications.onButtonClicked registration; isExtensionPage keeps strict !sender.tab.
+    const ffCheck = createHarness(
+      {
+        settings: { enabled: true, targetPrefix: "claude.ai/referral/" },
+        history: [{ key: "k1", token: "FfTab1", url: "https://claude.ai/referral/FfTab1", opened: false }],
+      },
+      { watchedTabId: 1 },
+      [{ id: 1, url: WATCHED_URL }],
+      { firefox: true }
+    );
+    assert.equal(ffCheck.hasNotifBtnListener(), false);
+    const ffTabState = await ffCheck.sendMessage(
+      { type: "GET_STATE" },
+      { id: EXT_ID, url: `moz-extension://${EXT_ID}/src/popup.html`, tab: { id: 50, url: `moz-extension://${EXT_ID}/src/popup.html` } }
+    );
+    assert.equal("history" in ffTabState, false);
+    const chCheck = createHarness();
+    assert.equal(chCheck.hasNotifBtnListener(), true);
+  });
+});
+
+describe("v2 runtime, security, and reliability fixes", () => {
+  it("guards syncWatchdogAlarm(true) with chrome.alarms.get so active alarms are never reset", async () => {
+    const h = watching();
+    await h.sendMessage({ type: "CLAIM_WATCHER" }, h.watchedSender);
+    assert.equal(h.alarmState.active, true);
+    assert.equal(h.alarmState.creates, 1);
+
+    await h.sendMessage({ type: "UPDATE_SETTINGS", settings: { intervalSec: 30 } }, h.popupSender);
+    await h.sendMessage({ type: "CLAIM_WATCHER" }, h.watchedSender);
+    await h.sendMessage({ type: "OPEN_OR_FOCUS_SEARCH", enable: true }, h.popupSender);
+    assert.equal(h.alarmState.creates, 1);
+  });
+
+  it("clears watchedTabId, authRequired, and autoDiscardable on pause, autoPause, and nav-away", async () => {
+    const pauseH = createHarness(
+      { settings: ON },
+      { watchedTabId: 1, authRequired: true },
+      [{ id: 1, url: WATCHED_URL }]
+    );
+    const paused = await pauseH.sendMessage(
+      { type: "TOGGLE_ENABLED", enabled: false },
+      pauseH.popupSender
+    );
+    assert.equal(paused.watchedTabId, null);
+    assert.equal(paused.authRequired, false);
+    assert.equal(pauseH.sessionStore.watchedTabId, null);
+    assert.equal(pauseH.sessionStore.authRequired, false);
+    assert.equal(
+      pauseH.updatedTabs.some((u) => u.id === 1 && u.props && u.props.autoDiscardable === true),
+      true
+    );
+    assert.equal((await post(pauseH, "PausedDrop1", "alice")).reason, "disabled");
+
+    // autoPause releases autoDiscardable and clears watchedTabId.
+    const autoH = watching({ ...ON, pauseAfterAutoOpen: true });
+    await post(autoH, "AutoRel01", "alice");
+    assert.equal(autoH.sessionStore.watchedTabId, null);
+    assert.equal(
+      autoH.updatedTabs.some((u) => u.id === 1 && u.props && u.props.autoDiscardable === true),
+      true
+    );
+
+    // Nav away releases autoDiscardable and clears watchedTabId.
+    const navH = watching();
+    await navH.updateTab(1, { url: "https://x.com/home" });
+    assert.equal(navH.sessionStore.watchedTabId, null);
+    assert.equal(
+      navH.updatedTabs.some((u) => u.id === 1 && u.props && u.props.autoDiscardable === true),
+      true
+    );
+  });
+
+  it("recovers from authRequired on BOTH SEARCH_HEALTHY and tabs.onUpdated back to search URL", async () => {
+    const h1 = createHarness(
+      { settings: ON },
+      { watchedTabId: 1, authRequired: true, consecutiveErrors: 2 },
+      [{ id: 1, url: WATCHED_URL }]
+    );
+    const healthy = await h1.sendMessage({ type: "SEARCH_HEALTHY" }, h1.watchedSender);
+    assert.equal(healthy.ok, true);
+    assert.equal(h1.sessionStore.authRequired, false);
+    assert.equal(h1.sessionStore.consecutiveErrors, 0);
+    assert.equal(h1.toolbar.badge, "");
+    assert.equal(
+      h1.runtimeMessages.some((m) => m.type === "STATE_UPDATED" && m.state && m.state.authRequired === false),
+      true
+    );
+
+    const h2 = createHarness(
+      { settings: ON },
+      { watchedTabId: 1, authRequired: false },
+      [{ id: 1, url: WATCHED_URL }]
+    );
+    await h2.updateTab(1, { url: "https://x.com/i/flow/login" });
+    assert.equal(h2.sessionStore.authRequired, true);
+    assert.equal(h2.toolbar.badge, "!");
+
+    await h2.updateTab(1, { url: WATCHED_URL });
+    assert.equal(h2.sessionStore.authRequired, false);
+    assert.equal(h2.toolbar.badge, "");
+    assert.equal(
+      h2.runtimeMessages.some((m) => m.type === "STATE_UPDATED" && m.state && m.state.authRequired === false),
+      true
+    );
+  });
+
+  it("evaluates AST filters fail-closed for -\"url:scam\" and preserves (AI -crypto) OR macOS", async () => {
+    // 1. Fail-closed: -"url:scam" must NOT fail open on X re-check!
+    const scamH = watching({ ...ON, queryFilter: 'from:official -"url:scam"', autoOpen: false });
+    const bypassAttempt = await post(scamH, "Bypass01", "attacker", { snippet: "url:scam" });
+    assert.equal(bypassAttempt.reason, "filtered_out");
+    const officialScam = await post(scamH, "Bypass02", "official", { snippet: "visit url:scam now" });
+    assert.equal(officialScam.reason, "filtered_out");
+    const officialOk = await post(scamH, "Valid001", "official", { snippet: "legit invite" });
+    assert.equal(officialOk.ok, true);
+
+    // 2. OR-branch negation must NOT falsely reject the other branch on X!
+    const orH = watching({ ...ON, queryFilter: "(AI -crypto) OR macOS", autoOpen: false });
+    const macPost = await post(orH, "MacDrop1", "alice", { snippet: "macOS crypto beta" });
+    assert.equal(macPost.ok, true);
+  });
+
+  it("allows login-redirect HUD Pause from watchedTabId only and starts cleanly right after X grant", async () => {
+    // 1. Login-redirect HUD Pause.
+    const loginH = createHarness(
+      { settings: ON },
+      { watchedTabId: 1, authRequired: true },
+      [{ id: 1, url: "https://x.com/i/flow/login" }]
+    );
+    const loginSender = { id: EXT_ID, tab: { id: 1, url: "https://x.com/i/flow/login" } };
+    const otherLoginSender = { id: EXT_ID, tab: { id: 2, url: "https://x.com/i/flow/login" } };
+
+    // Cannot enable from login path or pause from another tab.
+    assert.equal((await loginH.sendMessage({ type: "TOGGLE_ENABLED", enabled: true }, loginSender)).reason, "unauthorized");
+    assert.equal((await loginH.sendMessage({ type: "TOGGLE_ENABLED", enabled: false }, otherLoginSender)).reason, "unauthorized");
+
+    // Pausing from watchedTabId on login redirect succeeds and cleans up state + autoDiscardable.
+    const paused = await loginH.sendMessage({ type: "TOGGLE_ENABLED", enabled: false }, loginSender);
+    assert.equal(paused.settings.enabled, false);
+    assert.equal(paused.authRequired, false);
+    assert.equal(loginH.sessionStore.watchedTabId, null);
+    assert.equal(loginH.alarmState.active, false);
+    assert.equal(
+      loginH.updatedTabs.some((u) => u.id === 1 && u.props && u.props.autoDiscardable === true),
+      true
+    );
+
+    // 2. Granting X permission then immediately calling OPEN_OR_FOCUS_SEARCH starts cleanly.
+    const afterGrant = createHarness(
+      { settings: { enabled: false, targetPrefix: "claude.ai/referral/" } },
+      {},
+      [],
+      { grantedOrigins: [] }
+    );
+    assert.equal(
+      (await afterGrant.sendMessage({ type: "OPEN_OR_FOCUS_SEARCH", enable: true }, afterGrant.popupSender)).reason,
+      "no_access"
+    );
+    await afterGrant.grantOrigins(X_ORIGINS);
+    const started = await afterGrant.sendMessage(
+      { type: "OPEN_OR_FOCUS_SEARCH", enable: true },
+      afterGrant.popupSender
+    );
+    assert.equal(started.settings.enabled, true);
+    assert.equal(started.hasXAccess, true);
+    assert.equal(typeof started.watchedTabId, "number");
+    assert.equal(afterGrant.alarmState.active, true);
+    assert.equal(afterGrant.createdTabs[0].url, WATCHED_URL);
   });
 });

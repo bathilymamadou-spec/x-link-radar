@@ -6,3 +6,7 @@
 node_modules/
 __pycache__/
 *.pyc
+dist/
+*.xpi
+web-ext-artifacts/
+Thumbs.db
